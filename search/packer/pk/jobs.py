@@ -110,8 +110,11 @@ def start(name, cmd, cwd=None, procs=None, threads=1, strict=False, peek=None):
         os.remove(os.path.join(d, 'acct'))
     env = dict(os.environ, PYTHONUNBUFFERED='1')
     env['PK_JOB_NAME'] = name                        # 10-25: goal runs record it (whole-run accounting)
-    for v in THREAD_VARS:                            # the caller's explicit setting wins
-        env.setdefault(v, str(threads))
+    for v in THREAD_VARS:                            # the caller's explicit setting wins over the default 1; an
+        if threads != 1:                             # explicit --threads T wins over the environment (11-14:
+            env[v] = str(threads)                    # activate.sh exports 1 for every unset variable)
+        else:
+            env.setdefault(v, '1')
     # start_new_session: setsid() in the child before exec, no extra fork, so p.pid is the job and its group id
     t_start = time.strftime('%Y-%m-%dT%H:%M:%S')
     acct = shlex.quote(os.path.join(d, 'acct'))      # whole-job accounting (bash `times`: CPU of every waited-for descendant)
