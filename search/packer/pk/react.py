@@ -16,6 +16,7 @@ from . import tasks, unitlog
 
 CURSOR = os.path.join(tasks.DIR, 'react.json')
 HOLD = os.path.join(tasks.DIR, 'react.hold')
+SUCCEEDS = {'level': 'converge'}   # 11-15: a rule that replaces another starts at its cursor (no rows missed at the swap)
 HOLD_TAG = '"react:hold"'  # a row tagged react:hold never gets follow-ups (one experiment held, the rest live; 11-02)
 PK_DIR = os.path.dirname(tasks.HERE)
 MAX_ROWS = 5000          # rows per rule per pass; the rest wait for the next pass
@@ -55,7 +56,7 @@ def run_pass():
     cur = json.load(open(CURSOR)) if os.path.exists(CURSOR) else {}
     held, rows = os.path.exists(HOLD), 0
     for name, f in RULES.items():
-        c = cur.get(name, end)
+        c = cur.get(name, cur.get(SUCCEEDS.get(name), end))   # a new rule starts at the end, or where the rule it replaces stood
         R = st.db.execute('SELECT id, tags FROM packing WHERE id>? ORDER BY id LIMIT ?', (c, MAX_ROWS)).fetchall()
         ids = [i for i, t in R if HOLD_TAG not in t]          # rows of a held experiment (`pk.py try --hold`) skipped
         if ids and not held:

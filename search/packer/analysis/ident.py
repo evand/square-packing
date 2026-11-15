@@ -21,7 +21,7 @@ W = 1e-3
 TAUS = (0.002, 0.005, 0.01, 0.02, 0.04)
 
 
-def load(n, smax, status=('polished', 'certified', 'weak', 'not-min', 'unresolved')):
+def load(n, smax, status=('polished', 'certified', 'weak', 'not-min', 'unresolved', 'level1')):
     import sqlite3
     db = sqlite3.connect('file:runs/store.sqlite?mode=ro', uri=True)
     q = (f"SELECT id, s, coords FROM packing WHERE n=? AND s<? AND status IN ({','.join('?' * len(status))}) "

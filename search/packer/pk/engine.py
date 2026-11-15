@@ -380,7 +380,7 @@ def _cache_put(key, stdout, out_text):
     d = os.path.join(_cache_dir(), key[:2])
     try:
         os.makedirs(d, exist_ok=True)
-        tmp = os.path.join(d, f'.{key}.{os.getpid()}.tmp')
+        tmp = os.path.join(d, f'.{key}.{os.getpid()}.{threading.get_ident()}.tmp')   # unique per process and thread
         with open(tmp, 'wb') as f:
             f.write(zlib.compress(json.dumps(dict(stdout=stdout, out=out_text)).encode(), 1))
         os.replace(tmp, os.path.join(d, key + '.z'))

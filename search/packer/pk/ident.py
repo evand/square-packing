@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); PK = os.path.dirname(HERE)
 SIDE_TOL = 1e-11       # 10-20 (Evan: conservatism; distinct exact minima at 110 come within 4.6e-13 .. 1e-7 of each other)
 GUARD = 1e-9           # refuse a merge if a row's side is within GUARD of two or more distinct known exact minima
 CORE_TOL = 1e-4
-CONVERGED = ('polished', 'certified', 'weak', 'unresolved')
+CONVERGED = ('polished', 'certified', 'weak', 'unresolved', 'level1')   # 11-15: level1 (pk/level.py) replaces 'polished' on raised rows
 SCHEMA = """CREATE TABLE IF NOT EXISTS dedup (
   old INTEGER PRIMARY KEY, hash TEXT NOT NULL, n INTEGER NOT NULL, s REAL NOT NULL, rep INTEGER NOT NULL,
   method TEXT NOT NULL, evidence TEXT, added TEXT NOT NULL);
