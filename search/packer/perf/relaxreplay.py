@@ -220,7 +220,7 @@ def check_cmd(a):
         if not out_same and os.path.exists(pb) and os.path.exists(px):
             (s1, c1), (s2, c2) = coords(pb), coords(px)
             if len(c1) == len(c2):
-                dmax_c = max(dmax_c, max(max(abs(p - q) for p, q in zip(u, v)) for u, v in zip(c1, c2)))
+                dmax_c = max(dmax_c, max(max(abs(u[0] - v[0]), abs(u[1] - v[1]), min(abs(u[2] - v[2]), 90 - abs(u[2] - v[2]))) for u, v in zip(c1, c2)))   # angles mod 90
         cb = [r['cpu'] for r in B[i]]; cx = [r['cpu'] for r in A[i]]
         if min(cb) > 0.2 and min(cx) > 0.2:
             ratios.append(statistics_median(cb) / statistics_median(cx))
