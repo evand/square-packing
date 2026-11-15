@@ -1033,9 +1033,20 @@ def run_source(u):
         fam = F.fill([(cid, s1, p.sq.astype('<f8').tobytes(), None)], n, path=store_path()).get(cid)
         if fam not in cfg['exclude']:
             children.append((cid, n, s1, fam))
-    return dict(status='done', apps=[dict(s=s1, cpu=round(cpu() - t, 2), win=0)], children=children,
-                info=dict(version=u.get('version'), variant=u.get('variant'),
-                          **{k: r['info'][k] for r in lg for k in ('parent', 'donors') if (r.get('info') or {}).get(k) is not None}))
+    info = dict(version=u.get('version'), variant=u.get('variant'), prm=_lg_params(lg),       # 11-14: the build's drawn
+                **{k: r['info'][k] for r in lg for k in ('parent', 'donors') if (r.get('info') or {}).get(k) is not None})
+    if len(json.dumps(info, default=str)) > 1900:                    # values (unit log); record() cuts info at 2000
+        info.pop('prm')
+    return dict(status='done', apps=[dict(s=s1, cpu=round(cpu() - t, 2), win=0)], children=children, info=info)
+
+
+def _lg_params(lg):
+    """{stage: its scalar params} from a chain log (the build's drawn values, for the unit log; never raises)"""
+    try:
+        return {r['stage']: {k: v for k, v in (r.get('params') or {}).items() if isinstance(v, (int, float, str, bool))}
+                for r in lg if r.get('stage')}
+    except Exception:
+        return None
 
 
 # ------------------------------------------------------------------ record

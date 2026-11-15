@@ -9,7 +9,7 @@ relax.screen1.0 and relax.screen1.02 from the packing (pk.stages; fq SCREEN = AL
 line-free result kept if below the start by > 1e-9: stored as a new packing (source `converge`, parent = the start,
 status screened, tag `requenched`).  The start is tagged `requenched` either way, so nothing is converged twice.
 
-  pk.py converge [--ns 2-1000] [--tol 0.01] [--cap 50] [--serial] [--since ISO] [--dry-run]
+  pk.py converge [--ns 2-1000] [--tol 0.003] [--cap 50] [--serial] [--since ISO] [--dry-run]
 
 New rows reach it as pool units (pk/react.py: `--serial --ids`, a few packings per unit); the backlog (packings that entered
 before this module existed) is a separate, explicit run.
@@ -22,9 +22,12 @@ TAG = 'requenched'
 SCREENS = ('screen1.0', 'screen1.02')
 SKIP_CODES = ('G', 'D', 'S')
 FEAS = "status NOT IN ('infeasible') AND (pen IS NULL OR pen<=1e-9) AND (grid IS NULL OR grid=0)"
+# selection window above best(n), side units.  0.01 -> 0.003 (11-14): replay of converge outputs 11-06..13 by parent gap,
+# the 3e-3..1e-2 band was ~55 % of converge CPU at ~1.6e-6 score per CPU-h, ~10x below the closer bands (~2x on converge)
+TOL = 0.003
 
 
-def select(st, lo=2, hi=1000, tol=0.01, cap=50, since=None, ids=None):
+def select(st, lo=2, hi=1000, tol=TOL, cap=50, since=None, ids=None):
     """[(id, n, s)] to converge, cheapest checks first (tag, side) and the classifier only on survivors"""
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -88,7 +91,7 @@ def _one(args):
     return pid, n, s0, None, None, None, cpu
 
 
-def run(st, lo=2, hi=1000, tol=0.01, cap=50, parallel=True, dry=False, log=print, since=None, ids=None):
+def run(st, lo=2, hi=1000, tol=TOL, cap=50, parallel=True, dry=False, log=print, since=None, ids=None):
     """parallel: pool units of a few packings (serial inside a unit)"""
     from .packing import Packing
     from . import tasks

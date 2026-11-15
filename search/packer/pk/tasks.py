@@ -93,7 +93,8 @@ def _launch(db, pick):
         uid = db.execute("INSERT INTO unit(campaign, cmd, cwd, state) VALUES (?,?,?,'pending')", (name, rep, cwd)).lastrowid
     cmd, cwd = db.execute('SELECT cmd, cwd FROM unit WHERE id=?', (uid,)).fetchone()
     d = os.path.join(DIR, name); os.makedirs(d, exist_ok=True)
-    env = dict(os.environ, PYTHONUNBUFFERED='1', PK_JOB_NAME=name)
+    t_l = time.time()                                # unit ids are reused after DELETE: the launch time makes the unit-log
+    env = dict(os.environ, PYTHONUNBUFFERED='1', PK_JOB_NAME=name, PK_POOL_UNIT=pool_ref(name, uid, t_l))   # reference unique
     for v in THREAD_VARS:
         env.setdefault(v, '1')
     with open(os.path.join(d, f'u{uid}.log'), 'w') as out:
@@ -102,7 +103,7 @@ def _launch(db, pick):
                                  start_new_session=True, env=env)
         except OSError as e:                         # a command that cannot start is a failed unit
             out.write(f'cannot start: {e}\n'); _finish(db, uid, name, 127, 0.0, 0.0); return None
-    db.execute("UPDATE unit SET state='running', pid=?, t0=? WHERE id=?", (p.pid, time.time(), uid))
+    db.execute("UPDATE unit SET state='running', pid=?, t0=? WHERE id=?", (p.pid, t_l, uid))
     db.execute('UPDATE campaign SET next_t=?+every WHERE name=? AND every IS NOT NULL', (time.time(), name))
     return p, uid, name, time.time()
 
@@ -116,6 +117,7 @@ def _finish(db, uid, name, rc, cpu, wall):
             with open(f, 'rb') as a, open(os.path.join(DIR, name, 'log'), 'ab') as b:
                 b.write(a.read())
         os.remove(f)
+    row = db.execute('SELECT cmd, t0 FROM unit WHERE id=?', (uid,)).fetchone()
     db.execute('BEGIN IMMEDIATE')
     db.execute('DELETE FROM unit WHERE id=?', (uid,))
     db.execute('UPDATE campaign SET cpu=cpu+?, wall=wall+?, max_wall=MAX(max_wall, ?), units=units+?, fails=fails+?, '
@@ -142,6 +144,29 @@ def _finish(db, uid, name, rc, cpu, wall):
         if new == 'done':
             db.execute("DELETE FROM unit WHERE campaign=? AND state='pending'", (name,))
     db.execute('COMMIT')
+    _unitlog(uid, name, rc, cpu, wall, row)
+
+
+def pool_ref(name, uid, t0):
+    return f'{name}:{uid}:{int(t0 * 1000):x}'
+
+
+def _unitlog(uid, name, rc, cpu, wall, row):
+    """one unit-log row per pool unit (11-14; lvl 'pool': the command, its CPU / wall and exit status; the finer rows
+    a unit writes itself carry pool = '<campaign>:<id>').  Never raises."""
+    try:
+        try:
+            from . import unitlog as UL
+        except ImportError:
+            import unitlog as UL
+        cmd = json.loads(row[0]) if row and row[0] else None
+        UL.log(uid='p:' + (pool_ref(name, uid, row[1]) if row and row[1] else f'{name}:{uid}'), lvl='pool', src='pool', campaign=name, arm=(cmd[2] if cmd and len(cmd) > 2 and cmd[1] == '-m'
+                                                                               else os.path.basename(cmd[1]) if cmd and len(cmd) > 1 else None),
+               t0=row[1] if row else None, cpu=round(cpu, 3), wall=round(wall, 3), code=None,
+               st='ok' if rc == 0 else 'none' if rc == EX_IDLE else 'timeout' if rc in (-9, 137) else 'exception',
+               info=dict(rc=rc, cmd=[str(c)[:200] for c in cmd[:40]] if cmd else None))
+    except Exception:
+        pass
 
 
 def dispatch():
@@ -421,7 +446,7 @@ def _call(p):
     with open(p + '.call', 'rb') as f:
         main, env = (lambda m: m if isinstance(m, tuple) else (m, None))(pickle.load(f))     # (path, env); a path before 11-02
         for k, v in (env or {}).items():             # the caller's environment, as a ProcessPoolExecutor worker has it
-            if k not in THREAD_VARS and k != 'PK_JOB_NAME':
+            if k not in THREAD_VARS and k not in ('PK_JOB_NAME', 'PK_POOL_UNIT'):
                 os.environ[k] = v
         if main:                                     # functions of the calling script (as multiprocessing's spawn does)
             sys.path.insert(0, os.path.dirname(os.path.realpath(main)))
