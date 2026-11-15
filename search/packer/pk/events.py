@@ -1040,7 +1040,11 @@ def run_source(u):
     win = int(below(s1, bn))
     return dict(status='done', apps=[dict(s=s1, cpu=round(cpu() - t, 2), win=win)], children=children,
                 info=dict(version=u.get('version'), variant=u.get('variant'), **({'step': bn - s1} if win else {}),
-                          **{k: r['info'][k] for r in lg for k in ('parent', 'donors') if (r.get('info') or {}).get(k) is not None}))
+                          **{k: r['info'][k] for r in lg for k in ('parent', 'donors') if (r.get('info') or {}).get(k) is not None},
+                          # 11-14: a stage's '_'-keys (a draw it made and its propensity) are kept with the unit, as
+                          # '_' settings are for parent moves (source builds have no move-log row)
+                          **{k: v for r in lg for k, v in (r.get('info') or {}).items()
+                             if k.startswith('_') and isinstance(v, (int, float, str, bool))}))
 
 
 # ------------------------------------------------------------------ record

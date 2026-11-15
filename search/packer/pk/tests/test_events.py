@@ -179,13 +179,14 @@ events:
         ST.Store = FakeStore
         F.fill = lambda rows, n, path=None: {r[0]: 'V' for r in rows}
         for side, want_win in ((3.0, 1), (3.05, 0)):
-            S.run_chain = lambda chain, ctx, seed, _s=side: (S.State(Packing(_s, sq.copy())), [dict(stage='gen.testsrc', info={})])
+            S.run_chain = lambda chain, ctx, seed, _s=side: (S.State(Packing(_s, sq.copy())), [dict(stage='gen.testsrc', info={'_arm': 'a', '_p': 0.5, 'big': [1, 2]})])
             u = dict(id=1, campaign='tsw', cond=E.SOURCE, pid=None, n=8, n0=8, move='src', seed=1, kind='build', cfg=cfg,
                      version='v', variant=0)
             db.execute("INSERT OR REPLACE INTO unit(id, campaign, cond, n, move, status) VALUES (1, 'tsw', ?, 8, 'src', 'running')", (E.SOURCE,))
             res = E.run_source(u)
             assert res['apps'][0]['win'] == want_win, (side, res['apps'])
             assert ('step' in res['info']) == bool(want_win)
+            assert res['info']['_arm'] == 'a' and res['info']['_p'] == 0.5 and 'big' not in res['info']   # '_' draws kept
             g = E.record(db, u, res, 1.0, 1.0)
             w, ug = db.execute('SELECT wins, gain FROM unit WHERE id=1').fetchone()
             assert w == want_win, w
