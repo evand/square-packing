@@ -6,7 +6,8 @@ writers stay as they are, and readers (backfill, reports) see them as unit-log r
 
   expansion row        -> lvl 'unit', uid 'x<expansion id>', did 'e:<campaign>:<unit id>' for event-loop rows
                           (the claim), arm = the move / chain, n0 = expansion.n (the parent's n), n = the landing n
-                          (the event unit's n; else the child's n; else n0), par = [parent id], prm = params,
+                          (the event unit's n; else the child's n; for `pk try` n0 + params.dn; else unknown:
+                          n_unknown), par = [parent id], prm = params,
                           prop = _w / _den when the scorer logged them, st from best_s / params.error
   event unit, with pid -> lvl 'decision' (the claim of (parent, move, target n)), uid 'e:<campaign>:<id>'
   event unit, pid NULL -> lvl 'unit' (a source build or refresh): par = info.parent + info.donors (store ids), n0 None
@@ -99,7 +100,11 @@ def expansion_rows(st, ev=None, since=None, best=None, info=None):
                 n = units[uid][1]
         elif run and run.startswith('try:'):
             camp = 'try-' + run[4:]
-        n = n if n is not None else n0
+        if n is None and run and run.startswith('try:'):
+            n = n0 + int(prm.get('dn') or 0)                  # pk try logs dn (non-zero) with every application
+        elif n is None and not m:
+            n = None                                          # another Store.record caller, no child: landing n unknown
+        n = n if n is not None or not m else n0
         if 'error' in prm:
             stt = 'exception'
         elif bs is None:
@@ -111,7 +116,7 @@ def expansion_rows(st, ev=None, since=None, best=None, info=None):
         sb = best.at(n, added) if best is not None and n is not None else None
         r = dict(v=UL.V, uid=f'x{eid}', lvl='unit', did=did, src=src_of(run), campaign=camp, run=run,
                  trig=f'campaign:{camp}' if camp else None, arm=mech, t1=epoch(added), cpu=cpu, n0=n0, n=n,
-                 par=[pid], pn=[n0], s_par=s_par, s_best=sb, prm=prm, seed=prm.get('seed'), prop=prop,
+                 par=[pid], pn=[n0], s_par=s_par, s_best=sb, prm=prm, n_unknown=True if n is None else None, seed=prm.get('seed'), prop=prop,
                  st=stt, s=bs, cid=child, rep=None)
         r['fl'] = UL.flags(bs, s_par, sb, same_n=n == n0)
         yield {k: v for k, v in r.items() if v is not None}
