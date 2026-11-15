@@ -228,6 +228,53 @@ def test_slots_alternative_switched_off_gives_mass_to_the_other():
     assert abs(eff['a_better'] - 0.9) < 1e-12 and eff['a_worse'] == 0.0
 
 
+def test_all_failed_unit_leaves_row_unmarked():
+    """11-15: a unit whose every step failed (broken fq, unknown stage) does not mark the row done"""
+    st, a, _ = _store()
+    cf = dict(cfg, components={'fail': dict(cfg['components']['fail'], p=1.0, fixed=True)})
+    r = L.raise_rows(st, [a], cf, seed=1, log=lambda *x: None)
+    assert r['rows'] == 1 and r['improved'] == 0
+    assert st.db.execute('SELECT status FROM packing WHERE id=?', (a,)).fetchone()[0] == 'raw'
+    assert [i for i, _, _ in L.select(st, cf, ids=[a])] == [a]              # a later pass retries it
+
+
+def test_chain_scored_on_final_state():
+    """11-15: an earlier stage's failure in a chain 'a | b' does not void the chain's valid final output"""
+    d = dict(stage='relax.lv_fail | relax.lv_better', tries=1)
+    out, facts = L.run_component(five(2.9), N, d, cfg, 1, dict(n=N))
+    assert out is not None and abs(out.s - 2.89) < 1e-12 and facts['st'] == 'ok'
+    assert facts.get('mid_failed') == ['diverged']
+    out, facts = L.run_component(five(2.9), N, dict(stage='relax.lv_better | relax.lv_fail'), cfg, 1, dict(n=N))
+    assert out is None and facts['st'] == 'diverged'
+
+
+def test_exact_verdict_not_replaced():
+    """11-15: 'unresolved' (rank 2) is an exact verdict: level1 (2.5) never replaces it, by raise_status or add"""
+    st, a, _ = _store()
+    st.set(a, status='unresolved')
+    assert L.done(cfg, 'unresolved', '[]') and not st.raise_status(a, 'level1')
+    st.add(five(2.9), 'level', 'ours', status='level1')                    # the same hash, re-added as level1
+    assert st.db.execute('SELECT status FROM packing WHERE id=?', (a,)).fetchone()[0] == 'unresolved'
+    st.set(a, status='polished')
+    assert st.raise_status(a, 'level1') and not st.raise_status(a, 'polished')
+
+
+def test_level_rule_starts_at_the_converge_cursor():
+    """11-15: on the first pass after the swap, rule 'level' starts where 'converge' stood (no rows missed)"""
+    from pk import react as R
+    st, a, b = _store()
+    seen, saved = [], (R.Store, R.CURSOR, dict(R.RULES), R.HOLD)
+    try:
+        R.Store = lambda: st; R.CURSOR = os.path.join(D, 'react.json'); R.HOLD = os.path.join(D, 'no-hold')
+        R.RULES.clear(); R.RULES['level'] = lambda st_, ids: seen.extend(ids) or len(ids)
+        json.dump({'converge': a - 1}, open(R.CURSOR, 'w'))
+        R.run_pass()
+        assert seen == [a, b], seen
+        assert json.load(open(R.CURSOR))['level'] == b
+    finally:
+        R.Store, R.CURSOR, R.HOLD = saved[0], saved[1], saved[3]; R.RULES.clear(); R.RULES.update(saved[2])
+
+
 if __name__ == '__main__':
     for k, f in list(globals().items()):
         if k.startswith('test_'):

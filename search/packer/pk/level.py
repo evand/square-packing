@@ -289,8 +289,9 @@ def band(n):
 
 def done(cfg, status, tags):
     from .store import RANK
-    if status == 'infeasible' or RANK.get(status, 0) >= RANK[cfg['status']]:
-        return True
+    from .store import VERDICTS
+    if status == 'infeasible' or status in VERDICTS or RANK.get(status, 0) >= RANK[cfg['status']]:
+        return True                            # 11-15: exact verdicts (unresolved ranks below level1) are left alone
     t = json.loads(tags) if isinstance(tags, str) else (tags or [])
     return any(x in t for x in cfg['select'].get('done_tags') or [])
 
@@ -313,8 +314,13 @@ def run_component(cur, n, d, cfg, seed, ctx):
                                    ctx, seed + k, st=S.State(cur), keep_best=False)
             cpu = sum(r['cpu'] for r in rows)
             prm = [dict(stage=r['stage'], **r['params']) for r in rows]
-            fail = next((r['info']['failed'] for r in rows if r['info'].get('failed')), None)
+            # 11-15: a chain is scored on its final state: an earlier stage's failure (a hop that returned its input
+            # as infeasible / diverged) does not void a valid final output; it is kept in info['mid_failed']
+            fail = rows[-1]['info'].get('failed') if rows else 'no stages'
+            mid = [r['info']['failed'] for r in rows[:-1] if r['info'].get('failed')]
             info = dict(rows[-1]['info']) if rows else {}
+            if mid:
+                info['mid_failed'] = mid
             if fail:
                 info['failed'] = fail
             else:
@@ -333,6 +339,8 @@ def run_component(cur, n, d, cfg, seed, ctx):
                 why = 'rejected'
         ex = {k2: info.get(k2) for k2 in _EXIT_KEYS if info.get(k2) is not None}
         ex['exits'] = [r['info'].get('slp_exit') for r in rows if r['info'].get('slp_exit')]
+        if info.get('mid_failed'):
+            ex['mid_failed'] = info['mid_failed']
         f1 = dict(st=why or 'ok', s_out=s_out, cpu=float(cpu), params=prm, err=str(info.get('failed'))[:200] if why else None,
                   exit=info.get('slp_exit') if not why else why, **ex)
         if facts is None:
@@ -448,7 +456,8 @@ def raise_rows(st, ids, cfg=None, force=False, seed=None, write=True, log=print,
                                       flip_lps=sp.get('slp_flip_lps'), slp_it=sp.get('slp_it'), flips=sp.get('flips'),
                                       fp_before=sp.get('fp_before'), same_fp=sp.get('same_fp'), tries=sp.get('tries'),
                                       prev_exit=sp.get('prev_exit'), prev_gained=sp.get('prev_gained'),
-                                      try_s=sp.get('try_s') if (sp.get('tries') or 1) > 1 else None), **common)
+                                      try_s=sp.get('try_s') if (sp.get('tries') or 1) > 1 else None,
+                                      mid_failed=sp.get('mid_failed')), **common)
             p1, steps = apply(p0, n, plan, cfg, seed=useed, log_step=log_step)
             plan.pop('_P', None)
             d.set(prop=plan['prop'], prm={k: plan[k] for k in ('order', 'incl', 'p', 'draws') if k in plan})
@@ -463,7 +472,10 @@ def raise_rows(st, ids, cfg=None, force=False, seed=None, write=True, log=print,
                 cid = st.record(int(pid), f'{MECH}:{ver}', params, p1 if better else None, cpu, n=n,
                                 s=float(p1.s), source=SOURCE, finder='ours', status=target, commit=False)
                 was_new = cid is not None and cid > (before or 0)
-                st.raise_status(int(pid), target, commit=False)
+                # 11-15: mark the row only when some step reached an fq outcome; a unit whose every step failed
+                # (missing / broken fq, unknown stage, exceptions) leaves the row unmarked so a later pass retries it
+                if not steps or any(x['st'] in ('ok', 'rejected', 'infeasible') for x in steps):
+                    st.raise_status(int(pid), target, commit=False)
                 st.db.commit()
             d.out(s=float(p1.s), cid=cid, cpu=cpu, info=dict(ver=ver, bucket=bk, src=(src or '')[:80],
                                                            status0=r['status'], kept=[x['comp'] for x in steps if x['kept']],

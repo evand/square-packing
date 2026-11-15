@@ -37,6 +37,15 @@ RANK = dict(infeasible=-1, raw=0, screened=1, polished=2, unresolved=2, **{'not-
 # 'level:<version>').  Not a local-minimum claim.  Above 'polished' because rows marked polished by older pipelines are
 # measurably not converged (they get raised); below the exact verdicts.  A later policy that should redo level1 rows
 # gets a new name here with a higher rank (below 3).
+VERDICTS = ('unresolved', 'not-min', 'weak', 'certified')   # exact verdicts: never replaced by a policy mark (level1)
+
+
+def upgrades(new, old):
+    """status new replaces old: a higher rank, never on an infeasible row, never an exact verdict by a non-verdict
+    (11-15: 'unresolved' ranks 2 < level1 2.5)"""
+    if old == 'infeasible' or (old in VERDICTS and new not in VERDICTS):
+        return False
+    return RANK.get(new, 0) > RANK.get(old, 0)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS packing (
@@ -159,7 +168,7 @@ class Store:
                               st != 'infeasible' and not grid and (pen is None or pen <= 1e-9))
         else:
             pid = row['id']
-            if RANK.get(status, 0) > RANK.get(row['status'], 0) and row['status'] != 'infeasible':
+            if upgrades(status, row['status']):
                 self.db.execute('UPDATE packing SET status=? WHERE id=?', (status, pid))
             if s_exact:
                 self.db.execute('UPDATE packing SET s_exact=? WHERE id=? AND s_exact IS NULL', (s_exact, pid))
@@ -178,9 +187,10 @@ class Store:
         self.db.execute(f'UPDATE packing SET {cols} WHERE id=?', (*kw.values(), pid)); self.db.commit()
 
     def raise_status(self, pid, status, commit=True):
-        """set status if it ranks above the current one (never on an infeasible row) -> True if changed"""
+        """set status if it upgrades the current one (`upgrades`: never an infeasible row or an exact verdict) -> True
+        if changed"""
         r = self.db.execute('SELECT status FROM packing WHERE id=?', (pid,)).fetchone()
-        if r is None or r[0] == 'infeasible' or RANK.get(status, 0) <= RANK.get(r[0], 0):
+        if r is None or not upgrades(status, r[0]):
             return False
         self.db.execute('UPDATE packing SET status=? WHERE id=?', (status, pid))
         if commit:
