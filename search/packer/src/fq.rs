@@ -1554,45 +1554,62 @@ fn fast_dot() -> bool {
     *FAST.get_or_init(|| std::env::var("FQ_FASTDOT").map(|v| v != "0").unwrap_or(true))
 }
 
+/// Accumulator lanes of the L-BFGS dot products.  Default 8 (the 10-13 fast dot, PACKER "Q3" / "Q9b").  Cargo feature
+/// `dot32` (perf 11-14, item 2b): 32 lanes, four independent vector chains instead of one (the 8-lane sum is
+/// latency-bound); a rounding-only change (different summation order), so not bit-identical to the default build.
+#[cfg(not(feature = "dot32"))]
+const LANES: usize = 8;
+#[cfg(feature = "dot32")]
+const LANES: usize = 32;
+
+/// The lane sums -> one value.  8 lanes: ((a0 + a4) + (a1 + a5)) + ((a2 + a6) + (a3 + a7)), as since 10-13; 32 lanes:
+/// first folded to 8 as (a_l + a_{l+8}) + (a_{l+16} + a_{l+24}).
+#[inline]
+fn lane_sum(acc: &[f64; LANES]) -> f64 {
+    let mut a8 = [0.0f64; 8];
+    if LANES == 8 { a8.copy_from_slice(&acc[..8]); } else { for l in 0..8 { a8[l] = (acc[l] + acc[l + 8]) + (acc[l + 16] + acc[l + 24]); } }
+    ((a8[0] + a8[4]) + (a8[1] + a8[5])) + ((a8[2] + a8[6]) + (a8[3] + a8[7]))
+}
+
 /// d <- d - c u (sub) or d <- d + u c, then the fast dot of w with the updated d, in one pass (bit-identical to the
-/// update loop followed by dot(w, d) in fast mode).  Perf 11-14: fixed-size 8-element chunks (no bounds checks; the
-/// update vectorises), the same lanes in the same order as before, so bit-identical to the 10-13 version.
+/// update loop followed by dot(w, d) in fast mode).  Perf 11-14: fixed-size LANES-element chunks (no bounds checks; the
+/// update vectorises); with the default 8 lanes the same lanes in the same order as before, so bit-identical to the
+/// 10-13 version.
 #[inline]
 fn upd_dot<const SUB: bool>(d: &mut [f64], u: &[f64], c: f64, w: &[f64]) -> f64 {
     let n = d.len();
     let (u, w) = (&u[..n], &w[..n]);
-    let full = n / 8 * 8;
-    let mut acc = [0.0f64; 8];
+    let full = n / LANES * LANES;
+    let mut acc = [0.0f64; LANES];
     {
         let dh = &mut d[..full];
-        for ((dc, uc), wc) in dh.chunks_exact_mut(8).zip(u[..full].chunks_exact(8)).zip(w[..full].chunks_exact(8)) {
-            let dc: &mut [f64; 8] = dc.try_into().unwrap();
-            let uc: &[f64; 8] = uc.try_into().unwrap();
-            let wc: &[f64; 8] = wc.try_into().unwrap();
+        for ((dc, uc), wc) in dh.chunks_exact_mut(LANES).zip(u[..full].chunks_exact(LANES)).zip(w[..full].chunks_exact(LANES)) {
+            let dc: &mut [f64; LANES] = dc.try_into().unwrap();
+            let uc: &[f64; LANES] = uc.try_into().unwrap();
+            let wc: &[f64; LANES] = wc.try_into().unwrap();
             let mut dv = *dc;
-            for l in 0..8 { dv[l] = if SUB { dv[l] - c * uc[l] } else { dv[l] + uc[l] * c }; }
-            for l in 0..8 { acc[l] += wc[l] * dv[l]; }
+            for l in 0..LANES { dv[l] = if SUB { dv[l] - c * uc[l] } else { dv[l] + uc[l] * c }; }
+            for l in 0..LANES { acc[l] += wc[l] * dv[l]; }
             *dc = dv;
         }
     }
     for q in full..n { d[q] = if SUB { d[q] - c * u[q] } else { d[q] + u[q] * c }; }
-    let mut t = ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]));
+    let mut t = lane_sum(&acc);
     for q in full..n { t += w[q] * d[q]; }
     t
 }
 
 #[inline]
 fn dot(a: &[f64], b: &[f64]) -> f64 {
-    // 8 independent accumulators (vectorises; different rounding), default since 10-13 (PACKER "Q3", "Q9b"); FQ_FASTDOT=0 restores the sequential sum
-    static FAST: OnceLock<bool> = OnceLock::new();
-    if *FAST.get_or_init(|| std::env::var("FQ_FASTDOT").map(|v| v != "0").unwrap_or(true)) {
+    // LANES independent accumulators (vectorises; different rounding), default since 10-13 (PACKER "Q3", "Q9b"); FQ_FASTDOT=0 restores the sequential sum
+    if fast_dot() {
         let n = a.len().min(b.len());
         let (a, b) = (&a[..n], &b[..n]);
-        let mut acc = [0.0f64; 8];
-        let (ca, cb) = (a.chunks_exact(8), b.chunks_exact(8));
+        let mut acc = [0.0f64; LANES];
+        let (ca, cb) = (a.chunks_exact(LANES), b.chunks_exact(LANES));
         let (ra, rb) = (ca.remainder(), cb.remainder());
-        for (x, y) in ca.zip(cb) { for l in 0..8 { acc[l] += x[l] * y[l]; } }
-        let mut t = ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]));
+        for (x, y) in ca.zip(cb) { for l in 0..LANES { acc[l] += x[l] * y[l]; } }
+        let mut t = lane_sum(&acc);
         for (x, y) in ra.iter().zip(rb) { t += x * y; }
         return t;
     }
