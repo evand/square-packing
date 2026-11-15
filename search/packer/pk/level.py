@@ -78,11 +78,34 @@ def config(path=None):
     from .store import RANK
     if cfg['status'] not in RANK:
         raise ValueError(f"level status {cfg['status']!r} has no rank in pk/store.RANK")
+    if 'slots' in cfg:
+        cfg['components'] = {}
+        for sl in cfg['slots']:
+            alts = sl.get('alts') or {sl['name']: {k: v for k, v in sl.items() if k not in ('name', 'alts')}}
+            sl['_alts'] = list(alts)
+            for c, d in alts.items():
+                if c in cfg['components']:
+                    raise ValueError(f'component name {c!r} used twice')
+                d['slot'] = sl['name']
+                cfg['components'][c] = d
     for c, d in cfg['components'].items():
         d.setdefault('params', {}); d.setdefault('p', 1.0)
-        if not 0 <= float(d['p']) <= 1:
-            raise ValueError(f'component {c}: p {d["p"]} outside [0, 1]')
+        for v in (d['p'].values() if isinstance(d['p'], dict) else [d['p']]):
+            if not 0 <= float(v) <= 1:
+                raise ValueError(f'component {c}: p {v} outside [0, 1]')
+    for sl in cfg.get('slots') or []:
+        for key in {k for c in sl['_alts'] if isinstance(cfg['components'][c]['p'], dict) for k in cfg['components'][c]['p']}:
+            tot = sum(_pc(cfg['components'][c]['p'], key) for c in sl['_alts'])
+            if tot > 1 + 1e-12:
+                raise ValueError(f"slot {sl['name']}: alternatives' p sum to {tot} > 1 under {key!r}")
     return cfg
+
+
+def _pc(p, key):
+    """p (a number, or {condition: p}) under condition key ('*' default; a missing key falls back to '*', else 0)"""
+    if not isinstance(p, dict):
+        return float(p)
+    return float(p.get(key, p.get('*', 0.0)))
 
 
 def state_path(cfg):
@@ -98,15 +121,55 @@ def load_state(cfg):
 
 
 def probs(cfg, state=None):
-    """{component: inclusion probability in use}: the decay state for this version, else config"""
+    """{component: inclusion probability in use}: the decay state for this version, else config.  A conditional p
+    ({condition: p}) stays a dict, each cell decayed on its own (state key 'component|condition')"""
     st = (state if state is not None else load_state(cfg)).get('versions', {}).get(cfg['version'], {})
     out = {}
     for c, d in cfg['components'].items():
+        if isinstance(d['p'], dict):
+            out[c] = {k: (float(st[f'{c}|{k}']['p']) if not d.get('fixed') and st.get(f'{c}|{k}', {}).get('p') is not None
+                          else float(v)) for k, v in d['p'].items()}
+            continue
         p = float(d['p'])
         if not d.get('fixed') and c in st and st[c].get('p') is not None:
             p = float(st[c]['p'])
         out[c] = p
     return out
+
+
+def cond_of(prev, keys):
+    """the condition key a conditional p uses, from the previous step in the unit (None = first step): 'exit:<reason>'
+    if listed, else 'gained' / 'flat' (previous step lowered the packing by > 1e-9 or not), else 'start' for the first
+    step, else '*'"""
+    if prev is None:
+        return 'start' if 'start' in keys else '*'
+    e = f"exit:{prev.get('exit')}"
+    if e in keys:
+        return e
+    g = 'gained' if prev['s_par'] - prev['s'] > 1e-9 else 'flat'
+    return g if g in keys else '*'
+
+
+def slot_probs(cfg, P, sl, prev):
+    """{alternative: probability} for slot sl after step prev, and the condition used.  Decay mass of an alternative
+    switched off (p 0 where config p > 0) goes to the live alternatives in proportion; the sum is capped at 1"""
+    comps = cfg['components']
+    keys = set()
+    for c in sl['_alts']:
+        if isinstance(comps[c]['p'], dict):
+            keys |= set(comps[c]['p'])
+    cond = cond_of(prev, keys) if keys else None
+    base = {c: _pc(comps[c]['p'], cond or '*') for c in sl['_alts']}
+    eff = {c: _pc(P[c], cond or '*') for c in sl['_alts']}
+    if len(eff) > 1:
+        off = sum(base[c] for c in eff if eff[c] <= 0 < base[c])
+        live = sum(v for v in eff.values() if v > 0)
+        if off and live:
+            eff = {c: (v + off * v / live if v > 0 else 0.0) for c, v in eff.items()}
+    tot = sum(eff.values())
+    if tot > 1:
+        eff = {c: v / tot for c, v in eff.items()}
+    return eff, cond
 
 
 # ------------------------------------------------------------------ plans
@@ -147,6 +210,46 @@ def plan_space(cfg, P):
         perms = list(itertools.permutations(mid)) if cfg.get('order', 'shuffle') == 'shuffle' else [tuple(mid)]
         for m in perms:
             out.append((tuple(first) + m + tuple(last), pi / len(perms)))
+    return out
+
+
+def draw_slot(eff, rng):
+    """categorical draw over a slot's alternatives (none = 1 - sum) -> (choice or None, its probability)"""
+    u, acc = rng.random(), 0.0
+    for c, p in eff.items():
+        if p >= 1:
+            return c, 1.0
+        acc += p
+        if u < acc:
+            return c, p
+    return None, max(0.0, 1.0 - sum(eff.values()))
+
+
+def slot_space(cfg, P, outcome):
+    """every path through the slots for a fixed step outcome (outcome(component) -> step dict with s_par, s, exit):
+    [(choices tuple, propensity)]; the propensities sum to 1"""
+    out = []
+
+    by = {}
+
+    def go(i, prev, path, pr):
+        if i == len(cfg['slots']):
+            out.append((tuple(path), pr)); return
+        sl = cfg['slots'][i]
+        eff, _ = slot_probs(cfg, P, sl, prev if not sl.get('after') else by.get(sl['after']))
+        none = max(0.0, 1.0 - sum(eff.values()))
+        for c, p in eff.items():
+            if p > 0:
+                o, old = outcome(c), by.get(sl['name'])
+                by[sl['name']] = o
+                go(i + 1, o, path + [c], pr * p)
+                by[sl['name']] = old
+        if none > 1e-15:
+            old = by.pop(sl['name'], None)
+            go(i + 1, prev, path + [None], pr * none)
+            if old is not None:
+                by[sl['name']] = old
+    go(0, None, [], 1.0)
     return out
 
 
@@ -194,23 +297,30 @@ def done(cfg, status, tags):
 
 # ------------------------------------------------------------------ the operator
 
-def apply(p0, n, plan, cfg, seed=0, log_step=None):
-    """run plan['order'] from packing p0 -> (packing, steps).  Each step: run the component's stage on the current
-    packing; keep its output only if not failed, feasible, line-free and lower by > keep.step.  log_step(row) is called
-    per step (row = the step dict)"""
+_EXIT_KEYS = ('slp_exit', 'slp_amb', 'slp_amb_kept', 'slp_flip_lps', 'slp_it', 'flips', 'fp', 'ncontacts')
+
+
+def run_component(cur, n, d, cfg, seed, ctx):
+    """one component on packing cur -> (output Packing or None, step facts).  d['stage'] is a stage or a chain
+    'a | b' (a hop then its settle: scored on the final state only); d['tries'] repeats it from cur with seeds
+    seed, seed + 1, ... and keeps the lowest valid output"""
     from . import stages as S
-    cur, steps = p0, []
-    ctx = dict(n=n, fq_timeout=cfg.get('fq_timeout') or 600)
-    for pos, c in enumerate(plan['order']):
-        d = cfg['components'][c]
-        rng = random.Random(seed * 1000 + pos)
-        s_before = float(cur.s)
-        t0 = time.time()
+    best, facts = None, None
+    for k in range(int(d.get('tries') or 1)):
+        rows, cpu, info, out, prm = [], 0.0, {}, None, []
         try:
-            st1, row = S.run_stage(d['stage'], dict(d.get('params') or {}), S.State(cur), rng, ctx)
-            info, out, cpu, prm = row['info'], st1.p, row['cpu'], row['params']
+            stt, rows = S.run_chain(d['stage'] if '|' in d['stage'] or '(' in d['stage'] else [(d['stage'], dict(d.get('params') or {}))],
+                                   ctx, seed + k, st=S.State(cur), keep_best=False)
+            cpu = sum(r['cpu'] for r in rows)
+            prm = [dict(stage=r['stage'], **r['params']) for r in rows]
+            fail = next((r['info']['failed'] for r in rows if r['info'].get('failed')), None)
+            info = dict(rows[-1]['info']) if rows else {}
+            if fail:
+                info['failed'] = fail
+            else:
+                out = stt.p
         except Exception as e:                                     # one broken step does not lose the unit
-            info, out, cpu, prm = dict(failed=f'exception {e!r}'[:200]), None, 0.0, {}
+            info = dict(failed=f'exception {e!r}'[:200])
         why, s_out = None, None
         if info.get('failed'):
             f = str(info['failed'])
@@ -221,17 +331,79 @@ def apply(p0, n, plan, cfg, seed=0, log_step=None):
                 why = 'infeasible'
             elif cfg['keep'].get('lines', True) and not line_free(out, n):
                 why = 'rejected'
-        kept = why is None and s_out < s_before - float(cfg['keep']['step'])
-        if kept:
-            cur = out
-        step = dict(comp=c, stage=d['stage'], pos=pos, before=list(plan['order'][:pos]), s_par=s_before,
-                    s=float(cur.s), s_out=s_out, cpu=float(cpu), wall=round(time.time() - t0, 3),
-                    st=why or 'ok', kept=bool(kept), err=str(info.get('failed'))[:200] if why else None,
-                    prop=plan['p'][c], params=prm)
+        ex = {k2: info.get(k2) for k2 in _EXIT_KEYS if info.get(k2) is not None}
+        ex['exits'] = [r['info'].get('slp_exit') for r in rows if r['info'].get('slp_exit')]
+        f1 = dict(st=why or 'ok', s_out=s_out, cpu=float(cpu), params=prm, err=str(info.get('failed'))[:200] if why else None,
+                  exit=info.get('slp_exit') if not why else why, **ex)
+        if facts is None:
+            facts = dict(f1, try_cpu=[float(cpu)], try_s=[s_out])
+        else:
+            facts['cpu'] += float(cpu); facts['try_cpu'].append(float(cpu)); facts['try_s'].append(s_out)
+        if why is None and (best is None or s_out < float(best.s)):
+            best = out
+            facts.update({k2: v for k2, v in f1.items() if k2 != 'cpu'})
+    facts['tries'] = int(d.get('tries') or 1)
+    return best, facts
+
+
+def _step(cur, n, c, d, cfg, seed, ctx, pos, before, prop, fp_cur):
+    t0 = time.time()
+    out, f = run_component(cur, n, d, cfg, seed, ctx)
+    s_before = float(cur.s)
+    kept = out is not None and float(out.s) < s_before - float(cfg['keep']['step'])
+    step = dict(comp=c, stage=d['stage'], pos=pos, before=list(before), s_par=s_before,
+                s=float(out.s) if kept else s_before, wall=round(time.time() - t0, 3), kept=bool(kept), prop=prop,
+                fp_before=fp_cur, **f)
+    step['same_fp'] = (f.get('fp') == fp_cur) if (f.get('fp') and fp_cur) else None
+    return (out if kept else cur), step
+
+
+def apply(p0, n, plan, cfg, seed=0, log_step=None):
+    """run plan['order'] from packing p0 -> (packing, steps).  Each step: run the component (run_component) on the
+    current packing; keep its output only if not failed, feasible, line-free and lower by > keep.step.  With
+    cfg['slots'] the plan is drawn step by step (draw_slots; plan is then filled in place).  log_step(row) per step"""
+    cur, steps, fp = p0, [], None
+    ctx = dict(n=n, fq_timeout=cfg.get('fq_timeout') or 600)
+    if 'slots' in cfg:
+        P, rng = plan['_P'], random.Random(seed)
+        plan.update(order=[], draws=[], prop=1.0, p={})
+        by_slot = {}
+        for sl in cfg['slots']:
+            prev = by_slot.get(sl['after']) if sl.get('after') else (steps[-1] if steps else None)
+            eff, cond = slot_probs(cfg, P, sl, prev)
+            c, pr = draw_slot(eff, rng)
+            plan['draws'].append(dict(slot=sl['name'], cond=cond, p=eff, chose=c, pr=pr))
+            plan['prop'] *= pr
+            if c is None:
+                continue
+            plan['order'].append(c); plan['p'][c] = eff[c]
+            cur, step = _step(cur, n, c, cfg['components'][c], cfg, seed * 1000 + len(steps), ctx, len(steps),
+                              plan['order'][:-1], eff[c], fp)
+            step['slot'], step['cond'] = sl['name'], cond
+            step['prev_exit'], step['prev_gained'] = (prev or {}).get('exit'), (prev['s_par'] - prev['s'] > 1e-9) if prev else None
+            step['pkey'] = f'{c}|{cond}' if isinstance(cfg['components'][c]['p'], dict) else c
+            fp = _fp_next(fp, step)
+            steps.append(step); by_slot[sl['name']] = step
+            if log_step:
+                log_step(step)
+        return cur, steps
+    for pos, c in enumerate(plan['order']):
+        cur, step = _step(cur, n, c, cfg['components'][c], cfg, seed * 1000 + pos, ctx, pos, plan['order'][:pos],
+                          plan['p'][c], fp)
+        step['pkey'] = c
+        fp = _fp_next(fp, step)
         steps.append(step)
         if log_step:
             log_step(step)
     return cur, steps
+
+
+def _fp_next(fp, step):
+    """contact fingerprint of the current packing after a step: the step's output fp when it was kept, or when its
+    output has the current side (within 1e-9: the same minimum, now settled) and none is known yet"""
+    if step.get('fp') and (step['kept'] or (fp is None and step.get('s_out') is not None and abs(step['s_out'] - step['s_par']) <= 1e-9)):
+        return step['fp']
+    return fp
 
 
 def raise_rows(st, ids, cfg=None, force=False, seed=None, write=True, log=print, trig='manual', on_result=None):
@@ -261,23 +433,30 @@ def raise_rows(st, ids, cfg=None, force=False, seed=None, write=True, log=print,
         if any(x in (r['tags'] or '') for x in cfg['select'].get('done_tags') or []):
             bk += '/old'                                           # already marked by the old converge step (force runs)
         useed = rng.randrange(1 << 30)
-        plan = draw_plan(cfg, P, random.Random(useed))
+        plan = dict(_P=P) if 'slots' in cfg else draw_plan(cfg, P, random.Random(useed))
         common = dict(src='level', n0=n, n=n, pn=[n], s_best=b, trig=trig)
-        with unitlog.decision('level', par=[int(pid)], s_par=s0, seed=useed, prop=plan['prop'],
-                              prm=dict(order=plan['order'], incl=plan['incl'], p=plan['p']), **common) as d:
+        with unitlog.decision('level', par=[int(pid)], s_par=s0, seed=useed, **common) as d:
             def log_step(sp):
                 unitlog.log(lvl='unit', arm=f"level.{sp['comp']}", did=d.uid, par=[int(pid)], s_par=sp['s_par'],
                             s=sp['s'], cpu=sp['cpu'], wall=sp['wall'], st=sp['st'], err=sp['err'], prop=sp['prop'],
-                            prm=dict(stage=sp['stage'], **(sp.get('params') or {})), feas=sp['st'] in ('ok', 'rejected'), t0=time.time() - sp['wall'],
-                            info=dict(comp=sp['comp'], pos=sp['pos'], before=sp['before'], k=len(plan['order']),
-                                      ver=ver, bucket=bk, kept=sp['kept'], s_out=sp['s_out'], start=int(pid),
-                                      prop_plan=plan['prop']), **common)
+                            prm=dict(stage=sp['stage'], chain=sp.get('params') or []), feas=sp['st'] in ('ok', 'rejected'),
+                            t0=time.time() - sp['wall'], fp=sp.get('fp'),
+                            info=dict(comp=sp['comp'], pos=sp['pos'], before=sp['before'], ver=ver, bucket=bk,
+                                      kept=sp['kept'], s_out=sp['s_out'], start=int(pid), slot=sp.get('slot'),
+                                      cond=sp.get('cond'), pkey=sp.get('pkey'), exit=sp.get('exit'),
+                                      exits=sp.get('exits'), amb=sp.get('slp_amb'), amb_kept=sp.get('slp_amb_kept'),
+                                      flip_lps=sp.get('slp_flip_lps'), slp_it=sp.get('slp_it'), flips=sp.get('flips'),
+                                      fp_before=sp.get('fp_before'), same_fp=sp.get('same_fp'), tries=sp.get('tries'),
+                                      prev_exit=sp.get('prev_exit'), prev_gained=sp.get('prev_gained'),
+                                      try_s=sp.get('try_s') if (sp.get('tries') or 1) > 1 else None), **common)
             p1, steps = apply(p0, n, plan, cfg, seed=useed, log_step=log_step)
+            plan.pop('_P', None)
+            d.set(prop=plan['prop'], prm={k: plan[k] for k in ('order', 'incl', 'p', 'draws') if k in plan})
             cpu = sum(x['cpu'] for x in steps)
             better = float(p1.s) < s0 - float(cfg['keep']['store'])
             cid = was_new = None
             if write:
-                params = dict(ver=ver, cfg=os.path.basename(cfg['_path']), order=plan['order'], incl=plan['incl'],
+                params = dict(ver=ver, cfg=os.path.basename(cfg['_path']), order=plan['order'], incl=plan.get('incl'),
                               p=plan['p'], prop=plan['prop'], seed=useed,
                               steps=[[x['comp'], x['st'], x['kept'], x['s']] for x in steps])
                 before = st.db.execute('SELECT MAX(id) FROM packing').fetchone()[0]
@@ -404,19 +583,21 @@ def update(cfg=None, dirs=None, log=print):
             if r.get('src') != 'level' or r.get('lvl') != 'unit' or (r.get('t1') or 0) <= upto:
                 continue
             info = r.get('info') or {}
-            a = acc.setdefault(info.get('ver', '?'), {}).setdefault(info.get('comp', '?'), dict(N=0, C=0.0, W=0, G=0.0))
+            a = acc.setdefault(info.get('ver', '?'), {}).setdefault(info.get('pkey') or info.get('comp', '?'), dict(N=0, C=0.0, W=0, G=0.0))
             g = step_value(r, dd.get('value', 'best'))
             a['N'] += 1; a['C'] += (r.get('cpu') or 0) / 3600; a['W'] += g > float(dd['thr']); a['G'] += g
             top = max(top, r.get('t1') or 0)
     S['upto'] = top
     V = S.setdefault('versions', {}).setdefault(cfg['version'], {})
     for c, d in cfg['components'].items():
-        a = acc.get(cfg['version'], {}).get(c, dict(N=0, C=0.0, W=0, G=0.0))
-        if d.get('fixed'):
-            V[c] = dict(p=float(d['p']), state='fixed', **a)
-            continue
-        p, q, why = decide(a['W'], a['C'], dd, float(d['p']))
-        V[c] = dict(p=p, q=q, state=why, **a)
+        cells = [(f'{c}|{k}', v) for k, v in d['p'].items()] if isinstance(d['p'], dict) else [(c, d['p'])]
+        for key, p0 in cells:
+            a = acc.get(cfg['version'], {}).get(key, dict(N=0, C=0.0, W=0, G=0.0))
+            if d.get('fixed'):
+                V[key] = dict(p=float(p0), state='fixed', **a)
+                continue
+            p, q, why = decide(a['W'], a['C'], dd, float(p0))
+            V[key] = dict(p=p, q=q, state=why, **a)
     S['t'] = time.time(); S['cfg'] = cfg['_path']
     path = state_path(cfg)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -508,11 +689,13 @@ def report(dirs=None, since=None, version=None, thr=1e-6, out=print):
         out(f'\n## {title}\n' + HDR)
         for k in sorted(G, key=str):
             out(_line(str(k), _stats(G[k], thr)))
+    if any((r.get('info') or {}).get('slot') for r in U):
+        _report_slots(U, D, thr, out)
     # inclusion effect (inverse-propensity weighted, Hajek): unit outcome with c minus without c, 90 % bootstrap over units
     out(f'\n## inclusion effect on the unit result (IPW over units with 0 < p < 1; 90 % bootstrap over units, 400 draws)')
     out(f"{'component':12s} {'in/out':>9s} {'mean gain e-6 (in - out)':>34s} {'share > thr (in - out)':>30s} {'below best > thr (in - out)':>30s}")
     comps = sorted({c for d in D.values() for c in ((d.get('prm') or {}).get('incl') or {})})
-    units = [d for d in D.values() if d.get('s') is not None]
+    units = [d for d in D.values() if d.get('s') is not None and (d.get('prm') or {}).get('incl')]
     rng = np.random.default_rng(0)
 
     def eff(c, idx):
@@ -545,6 +728,81 @@ def report(dirs=None, since=None, version=None, thr=1e-6, out=print):
     return U, D
 
 
+def wilson(k, n, z=1.645):
+    """90 % Wilson interval of k / n"""
+    if not n:
+        return (float('nan'), float('nan'))
+    p = k / n; d = 1 + z * z / n; c = p + z * z / (2 * n); h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return ((c - h) / d, (c + h) / d)
+
+
+def _report_slots(U, D, thr, out):
+    """slot-mode sections: gating table, wins per CPU-h, hop / perturb fingerprints, exit reasons, slot IPW"""
+    import collections
+    def g(r): return max(0.0, r['s_par'] - r['s'])
+    def gb(r): return max(0.0, min(r['s_par'], r.get('s_best', r['s_par'])) - r['s'])
+    def cell(L):
+        n = len(L); k7 = sum(g(r) > 1e-7 for r in L); k6 = sum(g(r) > thr for r in L); kb = sum(gb(r) > thr for r in L)
+        lo, hi = wilson(k6, n); cpu = sum(r.get('cpu') or 0 for r in L) / 3600
+        return (f"{n:5d} {k7 / n:6.1%} {k6 / n:6.1%} [{lo:5.1%}, {hi:5.1%}] {kb:4d} ({kb / n:5.1%}) {cpu:7.3f}"
+                f" {kb / cpu if cpu else float('nan'):8.1f} {sum(r.get('cpu') or 0 for r in L) / n:7.1f}")
+    H = f"{'N':>5s} {'>1e-7':>6s} {'>1e-6':>6s} {'90 % CI':>16s} {'below best':>11s} {'CPU-h':>7s} {'wins/CPU-h':>10s} {'CPU-s/app':>9s}"
+    G = collections.defaultdict(list)
+    for r in U:
+        i = r['info']
+        G[(i['comp'], str(i.get('prev_exit')), {True: 'gained', False: 'flat', None: '-'}[i.get('prev_gained')])].append(r)
+    out(f'\n## gating: step gain given the previous step (exit reason, gained > 1e-9 or not)\n{"component | prev exit | prev":44s} ' + H)
+    for k in sorted(G):
+        out(f'{" | ".join(k)[:44]:44s} ' + cell(G[k]))
+    G = collections.defaultdict(list)
+    for r in U:
+        G[(r['info']['comp'], str(r['info'].get('exit')))].append(r)
+    out(f'\n## own exit reason (last settle of the step)\n{"component | exit":44s} ' + H)
+    for k in sorted(G):
+        out(f'{" | ".join(k)[:44]:44s} ' + cell(G[k]))
+    out(f"\n## minimum identity (contact fingerprint fp of the step's settled output vs the current packing's)")
+    out(f"{'component':16s} {'outputs':>7s} {'fp known':>8s} {'same fp':>8s} {'gain>1e-9: same / diff fp':>26s} {'gain>1e-6 diff fp':>17s}")
+    G = collections.defaultdict(list)
+    for r in U:
+        if r['info'].get('s_out') is not None:
+            G[r['info']['comp']].append(r)
+    for c in sorted(G):
+        L = G[c]; K = [r for r in L if r['info'].get('same_fp') is not None]
+        sm = sum(r['info']['same_fp'] for r in K)
+        gs = sum(1 for r in K if g(r) > 1e-9 and r['info']['same_fp']); gd = sum(1 for r in K if g(r) > 1e-9 and not r['info']['same_fp'])
+        out(f"{c:16s} {len(L):7d} {len(K):8d} {sm:8d} {gs:12d} / {gd:<11d} {sum(1 for r in K if g(r) > thr and not r['info']['same_fp']):17d}")
+    # IPW per component at its slot: units whose slot draw gave the component 0 < p < 1
+    out(f'\n## inclusion effect at the slot (IPW, Hajek; unit outcome; 90 % bootstrap over units)')
+    out(f"{'component':16s} {'in/out':>9s} {'mean gain e-6':>28s} {'share > thr':>26s} {'below best':>26s}")
+    units = [d for d in D.values() if d.get('s') is not None and (d.get('prm') or {}).get('draws')]
+    comps = sorted({c for d in units for x in d['prm']['draws'] for c in x['p']})
+    rng = np.random.default_rng(0)
+
+    def eff(c, idx):
+        acc = np.zeros((2, 4))
+        for i in idx:
+            d = units[i]
+            for x in d['prm']['draws']:
+                p = x['p'].get(c)
+                if p is None or p <= 0 or p >= 1:
+                    continue
+                y = max(0.0, d['s_par'] - d['s']); yb = max(0.0, min(d['s_par'], d.get('s_best', d['s_par'])) - d['s'])
+                j, w = (0, 1 / p) if x['chose'] == c else (1, 1 / (1 - p))
+                acc[j] += w * np.array([1.0, y, y > thr, yb > thr])
+        if acc[0, 0] == 0 or acc[1, 0] == 0:
+            return None
+        return acc[0, 1:] / acc[0, 0] - acc[1, 1:] / acc[1, 0]
+    for c in comps:
+        na = sum(1 for d in units for x in d['prm']['draws'] if x['chose'] == c and 0 < x['p'].get(c, 0) < 1)
+        nb = sum(1 for d in units for x in d['prm']['draws'] if c in x['p'] and x['chose'] != c and 0 < x['p'][c] < 1)
+        e0 = eff(c, range(len(units)))
+        if e0 is None:
+            out(f'{c:16s} {na:4d}/{nb:<4d}  (no contrast)'); continue
+        B = np.array([b for b in (eff(c, rng.integers(0, len(units), len(units))) for _ in range(300)) if b is not None])
+        lo, hi = np.quantile(B, 0.05, axis=0), np.quantile(B, 0.95, axis=0); sc = (1e6, 1, 1)
+        out(f'{c:16s} {na:4d}/{nb:<4d} ' + ' '.join(f'{e0[k] * sc[k]:+9.3g} [{lo[k] * sc[k]:+.3g}, {hi[k] * sc[k]:+.3g}]'.rjust(26) for k in range(3)))
+
+
 # ------------------------------------------------------------------ CLI
 
 def main(argv=None):
@@ -570,6 +828,17 @@ def main(argv=None):
             lo, hi = (map(int, a.ns.split('-')) if a.ns else (None, None))
             J = select(st, cfg, ids=a.ids, lo=lo, hi=hi)
             print(f'{len(J)} rows over {len({n for _, n, _ in J})} n')
+    elif a.cmd == 'plan' and 'slots' in cfg:
+        P = probs(cfg)
+        print(f"{cfg['_path']}: version {cfg['version']}, status {cfg['status']}, slots in order")
+        for sl in cfg['slots']:
+            print(f"  slot {sl['name']}")
+            for c in sl['_alts']:
+                d = cfg['components'][c]
+                print(f"    {c:14s} {d['stage'][:60]:60s} p {P[c]}{' x' + str(d['tries']) if d.get('tries') else ''}")
+        sp_ = slot_space(cfg, P, lambda c: dict(s_par=1.0, s=1.0, exit='stall'))
+        print(f'{len(sp_)} paths when every step is flat (exit stall), propensities sum {sum(x for _, x in sp_):.12f}; '
+              f"zero-yield cutoff {t_star(cfg['decay']):.2f} CPU-h past a {cfg['decay']['pilot']} CPU-h pilot")
     elif a.cmd == 'plan':
         P = probs(cfg)
         sp_ = plan_space(cfg, P)

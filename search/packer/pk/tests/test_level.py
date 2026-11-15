@@ -167,6 +167,67 @@ def test_rule_queues_only_rows_below_level():
     assert Q[0][0] == 'level' and Q[0][1][0][-2:] == ['--ids', str(a)]
 
 
+SLOTS = f"""
+version: T2
+status: level1
+select: {{tol: 0.003, cap: 50, ns: [2, 1000], skip_codes: [], done_tags: [requenched]}}
+keep: {{step: 1.0e-12, store: 1.0e-9}}
+slots:
+  - name: first
+    alts:
+      a_better: {{stage: relax.lv_better, p: 0.6}}
+      a_worse:  {{stage: relax.lv_worse, p: 0.3}}
+  - name: gate
+    stage: relax.lv_fail
+    p: {{gained: 0.25, flat: 0.75, 'exit:diverged': 0.5}}
+  - name: hop
+    stage: relax.lv_worse | relax.lv_better
+    tries: 2
+    after: first
+    p: {{gained: 0.5, flat: 0.4, start: 0.3}}
+decay: {{value: best, thr: 1.0e-6, yard: 1.0, a0: 1.0, pilot: 0.5, eps: 0.05, every_h: 1.0}}
+state: {D}/state2.json
+sources: [['', import]]
+"""
+open(os.path.join(D, 'slots.yaml'), 'w').write(SLOTS)
+cfg2 = L.config(os.path.join(D, 'slots.yaml'))
+
+
+def test_slots_space_and_draws():
+    P = L.probs(cfg2)
+    gained = lambda c: dict(s_par=2.9, s=2.89 if c != 'a_worse' else 2.9, exit='stall')
+    for oracle in (gained, lambda c: dict(s_par=2.9, s=2.9, exit='diverged')):
+        sp = L.slot_space(cfg2, P, oracle)
+        assert abs(sum(x for _, x in sp) - 1) < 1e-12
+    # real draws: the logged propensity is the product of the logged slot probabilities, and frequencies match
+    space = dict(L.slot_space(cfg2, P, lambda c: dict(s_par=1, s=0.99 if c in ('a_better', 'hop') else 1,
+                                                      exit='diverged' if c == 'gate' else 'stall')))
+    cnt, K = collections.Counter(), 400
+    for k in range(K):
+        plan = dict(_P=P)
+        p1, steps = L.apply(five(2.9), N, plan, cfg2, seed=k)
+        path = tuple(d['chose'] for d in plan['draws'])
+        assert abs(plan['prop'] - math.prod(d['pr'] for d in plan['draws'])) < 1e-15
+        cnt[path] += 1
+        for s_ in steps:
+            if s_['comp'] == 'gate':                       # conditional: after a_better (gained) 0.25, after a_worse 0.75
+                assert s_['cond'] == ('gained' if 'a_better' in s_['before'] else 'flat')
+                assert s_['prop'] == (0.25 if s_['cond'] == 'gained' else 0.75)
+            if s_['comp'] == 'hop':                         # a chain, scored on its final state, best of 2 tries;
+                assert s_['tries'] == 2 and len(s_['try_s']) == 2 and len(s_['params']) == 2   # gated on slot 'first'
+                want = 'gained' if 'a_better' in s_['before'] else 'flat' if 'a_worse' in s_['before'] else 'start'
+                assert s_['cond'] == want and s_['prop'] == dict(gained=0.5, flat=0.4, start=0.3)[want], (s_['cond'], want, s_['prop'], s_['before'])
+    # slot 'first' frequencies
+    f = collections.Counter(p[0] for p in cnt.elements())
+    assert abs(f['a_better'] / K - 0.6) < 0.08 and abs(f['a_worse'] / K - 0.3) < 0.08 and abs(f[None] / K - 0.1) < 0.05
+
+
+def test_slots_alternative_switched_off_gives_mass_to_the_other():
+    P = L.probs(cfg2); P['a_worse'] = 0.0
+    eff, _ = L.slot_probs(cfg2, P, cfg2['slots'][0], None)
+    assert abs(eff['a_better'] - 0.9) < 1e-12 and eff['a_worse'] == 0.0
+
+
 if __name__ == '__main__':
     for k, f in list(globals().items()):
         if k.startswith('test_'):

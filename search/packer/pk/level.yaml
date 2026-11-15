@@ -1,12 +1,12 @@
 # Convergence level policy (pk/level.py; 11-14).  Public default: public stages only.  A plugin supplies its own file
 # (pk_plugin.LEVEL_CONFIG) or $PK_LEVEL_CONFIG names one; that file replaces this one as a whole.
 #
-# A unit applies a drawn subset of `components`, in a drawn order, to one store packing; each step keeps its output only
+# A unit applies drawn components (below: slots) in order to one store packing; each step keeps its output only
 # if it is feasible, line-free and lower.  The packing (and its output, when lower) then get store status `status`,
 # which means "one draw of policy `version` was applied", not "local minimum".  Bump `version` whenever components,
 # stages or probabilities change by hand (the decay state is kept per version); use a new `status` (and give it a rank
 # in pk/store.RANK) only when rows already at this level should be raised again.
-version: L1.0
+version: L2.0
 status: level1
 
 select:                     # which rows the react rule hands to units
@@ -23,16 +23,39 @@ keep:
 fq_timeout: 600             # s per step (fq stops itself and returns its best)
 batch: 4                    # rows per pool unit (react rule)
 
-order: shuffle              # shuffle: a uniformly drawn order of the included components (propensity 1 / m!); fixed: as listed
-                            # a component with `pin: first` / `pin: last` is kept out of the shuffle
-
-components:                 # name: {stage, params (optional), p: inclusion probability, fixed: true = the decay rule leaves p}
-  polish:     {stage: relax.polish, p: 1.0, fixed: true}
-  screen1.0:  {stage: relax.screen1.0, p: 0.5}
-  screen1.02: {stage: relax.screen1.02, p: 0.5}
-  polish2:    {stage: relax.polish, p: 0.3}               # a second rigid polish (same stage, own slot)
-  deep:       {stage: relax.polish.deep, p: 0.1}          # rigid polish with corner-flip search (engine.POLISH_DEEP)
-  round:      {stage: relax.round.15c.p5, p: 0.1}         # rounded re-quench from the packing (may change the minimum)
+# Two plan formats.  `slots` (11-14, phase 2): an ordered list of slots; each slot runs at most one of its
+# alternatives, drawn with logged probability (none = 1 - sum).  A p may be conditional, {condition: p}, on the previous
+# step (or on the step of slot `after`): 'exit:<reason>' (fq's SLP exit: cap / stag / stall / rmin / lp_fail /
+# flip_cap / finish, or a failure: diverged / infeasible / rejected / timeout), then 'gained' / 'flat', 'start' (no
+# such step), '*'.  `stage` is a stage or a chain 'a | b' (a hop then its settle: scored on the final state only);
+# `tries: k` runs it k times from the current packing (seeds differ) and keeps the lowest.
+# `components` + `order: shuffle | fixed` (phase 1): independent coins and a drawn order; `pin: first | last`.
+slots:
+  - name: first                      # the rigid settle: plain or with wide flips and a longer cap
+    alts:
+      settle: {stage: relax.settle, p: 0.7}
+      deep:   {stage: 'relax.settle(flip_top=64, pit=600)', p: 0.3}
+  - name: cont                       # continue after a cap / stagnation exit
+    after: first
+    stage: 'relax.settle(pit=1000, stag_w=40, stag_tol=1.0e-12)'
+    p: {'exit:cap': 0.5, 'exit:stag': 0.5, '*': 0.1}
+  - name: widen                      # every ambiguous pair at a stall
+    after: first
+    stage: 'relax.settle(flip_top=100000)'
+    p: {'exit:stall': 0.3, 'exit:rmin': 0.3, '*': 0.1}
+  - name: finish                     # Newton finish on the stable load set
+    stage: 'relax.settle(finish=True)'
+    p: 0.1
+  - name: hop                        # leave the minimum, then settle
+    after: first
+    alts:
+      hop1.0:   {stage: 'relax.screen1.0 | relax.settle', p: {gained: 0.1, flat: 0.1, start: 0.1}}
+      hop1.02:  {stage: 'relax.screen1.02 | relax.settle', p: {gained: 0.1, flat: 0.1, start: 0.1}}
+      hopround: {stage: 'relax.round.15c.p5 | relax.settle', p: {gained: 0.1, flat: 0.1, start: 0.1}}
+  - name: perturb                    # a few perturb-relax tries, then settle
+    alts:
+      kick:     {stage: "perturb.kick | relax.round(r0=('log', 0.02, 0.3), steps=('int', 3, 12)) | relax.settle", p: 0.05, tries: 2}
+      rowslide: {stage: "perturb.rowslide | relax.round(r0=('log', 0.02, 0.3), steps=('int', 3, 12)) | relax.settle", p: 0.05, tries: 2}
 
 decay:                      # inclusion probabilities from the unit log (pk.level update); see pk/level.py "Decay"
   value: best               # best: a step counts when it lowers min(row, best(n) at unit start) by more than thr; row: the row
