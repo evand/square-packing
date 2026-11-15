@@ -11,7 +11,8 @@ status screened, tag `requenched`).  The start is tagged `requenched` either way
 
   pk.py converge [--ns 2-1000] [--tol 0.003] [--cap 50] [--serial] [--since ISO] [--dry-run]
 
-New rows reach it as pool units (pk/react.py: `--serial --ids`, a few packings per unit); the backlog (packings that entered
+11-14: superseded for new rows by pk/level.py (react rule `level`, config pk/level.yaml); kept for explicit backlog runs
+and so old move-log / tag semantics stay documented.  Before 11-14 new rows reached it as pool units (pk/react.py: `--serial --ids`, a few packings per unit); the backlog (packings that entered
 before this module existed) is a separate, explicit run.
 """
 from __future__ import annotations
