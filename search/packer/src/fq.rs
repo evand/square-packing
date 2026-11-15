@@ -266,6 +266,12 @@ struct Prob {
     b: Vec<f64>, // soft squares (pre-stage): per-square shape variable, a_i = eps tanh(b_i); empty = rigid
 }
 
+/// Per-thread buffers of Prob::eval (perf 11-14): angles, their sines / cosines, separator angles and theirs, and the
+/// 4 corners (ox, oy, oxa, oya) of every square; resized per evaluation, never shrunk.
+#[derive(Default)]
+struct Scratch { th: Vec<f64>, so: Vec<f64>, co: Vec<f64>, ph: Vec<f64>, pso: Vec<f64>, pco: Vec<f64>, cor: Vec<[f64; 16]> }
+thread_local! { static EVAL_SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default()); }
+
 #[inline]
 fn term(g: f64, lam: f64, mu: f64) -> (f64, f64) {
     // lam == 0 (inactive constraints, the common case): the general formulas without the two divisions, bit-identical
@@ -301,48 +307,69 @@ impl Prob {
     }
 
     /// Augmented Lagrangian value and gradient.
+    /// Perf 11-14 (item 3), bit-identical: the 4 corners of every square computed once per evaluation (they were
+    /// recomputed for each of its ~7 pairs and its walls), angle / sincos / corner buffers reused across evaluations
+    /// (thread-local scratch), the frozen mask and anchor flags read under their locks instead of cloned, and no
+    /// per-square shape vector for rigid squares.  Every value is computed by the same expressions in the same order.
     fn eval(&self, v: &[f64], g: &mut [f64]) -> f64 {
+        EVAL_SCRATCH.with(|sc| self.eval_with(v, g, &mut sc.borrow_mut()))
+    }
+
+    fn eval_with(&self, v: &[f64], g: &mut [f64], sc: &mut Scratch) -> f64 {
         let n = self.n;
         let va: Vec<f64>;
         let v: &[f64] = if anchors_on() { va = { let mut c = v.to_vec(); anchor_pos(&mut c, v[3 * n]); c }; &va } else { v };
         let mu = self.mu;
-        for q in g.iter_mut() { *q = 0.0; }
+        g.fill(0.0);
         let s = v[3 * n];
         let mut f = if self.fix_s { 0.0 } else { s };
         g[3 * n] = if self.fix_s { 0.0 } else { 1.0 };
-        let mut cs = vec![(0.0, 0.0); n];
         let fsc = fast_sc();
         let np = self.pairs.len();
-        let (mut pso, mut pco) = (Vec::new(), Vec::new());
+        let o = 3 * n + 1;
+        let Scratch { th, so, co, ph, pso, pco, cor } = sc;
+        th.clear(); th.extend((0..n).map(|i| v[3 * i + 2]));
+        so.resize(n, 0.0); co.resize(n, 0.0);
         if fsc {
             // vectorised sincos of every angle in two batches (<= 2 ulp vs libm), default since 10-13 (PACKER "Q11"); FQ_FASTSC=0 = libm
-            let th: Vec<f64> = (0..n).map(|i| v[3 * i + 2]).collect();
-            let (mut so, mut co) = (vec![0.0; n], vec![0.0; n]);
-            sincos_batch(&th, &mut so, &mut co);
-            for i in 0..n { cs[i] = (co[i], so[i]); }
-            let o = 3 * n + 1;
-            let ph: Vec<f64> = (0..np).map(|pk| v[o + 2 * pk]).collect();
-            pso = vec![0.0; np]; pco = vec![0.0; np];
-            sincos_batch(&ph, &mut pso, &mut pco);
+            sincos_batch(th, so, co);
+            ph.clear(); ph.extend((0..np).map(|pk| v[o + 2 * pk]));
+            pso.resize(np, 0.0); pco.resize(np, 0.0);
+            sincos_batch(ph, pso, pco);
         } else {
-            for i in 0..n { let t = v[3 * i + 2]; cs[i] = (t.cos(), t.sin()); }
+            for i in 0..n { let t = th[i]; co[i] = t.cos(); so[i] = t.sin(); }
         }
-        let sh = self.shapes(v);
+        // per-square shape (w, h, da/db, index of b in v): rigid squares (the common case) need no vector
+        let soft = self.b.len() == n && soft_eps() != 0.0;
+        let shv = if soft { self.shapes(v) } else { Vec::new() };
+        let sh = |i: usize| if soft { shv[i] } else { (1.0, 1.0, 0.0, usize::MAX) };
+        // the 4 corners of every square, once: corner_wh(c, s, k, w, h) = (ox, oy, oxa, oya) at cor[i][4k..4k + 4]
+        cor.resize(n, [0.0; 16]);
+        for i in 0..n {
+            let (c, sn) = (co[i], so[i]);
+            let (wi, hi, _, _) = sh(i);
+            let ci = &mut cor[i];
+            for k in 0..4 {
+                let (ox, oy, oxa, oya) = corner_wh(c, sn, k, wi, hi);
+                ci[4 * k] = ox; ci[4 * k + 1] = oy; ci[4 * k + 2] = oxa; ci[4 * k + 3] = oya;
+            }
+        }
+        let fzg = FROZEN.read().unwrap();          // = frozen_mask(n), without the clone
+        let fz: &[bool] = if fzg.len() == n && fzg.iter().any(|&b| b) { &fzg[..] } else { &[] };
         // container / rounding knobs read once per evaluation (same values as per corner; perf 10-13, bit-identical)
         let (r, wx, wy) = (rnd(), s + rdx(), s + rdy());
         // walls.  A square whose circumscribed circle clears all four walls with zero multipliers contributes only -0.0
         // to f and nothing to g: skip its 16 terms, bit-identical (FQ_WALLSKIP=0 restores the full loop)
         let wskip = self.b.is_empty() && wall_skip();
         let wm = H * SQRT2 * (1.0 + 1e-12);
-        let fzw = frozen_mask(n);                  // frozen squares: no wall terms (11-05)
         for i in 0..n {
-            if !fzw.is_empty() && fzw[i] { continue; }
-            let (c, sn) = cs[i];
+            if !fz.is_empty() && fz[i] { continue; }              // frozen squares: no wall terms (11-05)
             let (x, y) = (v[3 * i], v[3 * i + 1]);
             if wskip && x - wm > r && x + wm < wx - r && y - wm > r && y + wm < wy - r && self.wlam[16 * i..16 * i + 16].iter().all(|&l| l == 0.0) { continue; }
-            let (wi, hi, dab, bi) = sh[i];
+            let (_, _, dab, bi) = sh(i);
+            let ci = &cor[i];
             for k in 0..4 {
-                let (ox, oy, oxa, oya) = corner_wh(c, sn, k, wi, hi);
+                let (ox, oy, oxa, oya) = (ci[4 * k], ci[4 * k + 1], ci[4 * k + 2], ci[4 * k + 3]);
                 let (px, py) = (x + ox, y + oy);
                 let gs = [-px + r, px - wx + r, -py + r, py - wy + r];
                 for w in 0..4 {
@@ -365,7 +392,6 @@ impl Prob {
             }
         }
         // pairs
-        let o = 3 * n + 1;
         let rr = rnd();
         for (pk, p) in self.pairs.iter().enumerate() {
             let (i, j) = (p.i, p.j);
@@ -374,13 +400,12 @@ impl Prob {
             let (ux, uy) = if fsc { (pco[pk], pso[pk]) } else { (phi.cos(), phi.sin()) };
             let (hx, hy) = ((v[3 * i] - v[3 * j]) / 2.0, (v[3 * i + 1] - v[3 * j + 1]) / 2.0);
             let (mut gx, mut gti, mut gtj, mut gphi, mut gd) = (0.0, 0.0, 0.0, 0.0, 0.0);
-            let (ci, si) = cs[i];
-            let (cj, sj) = cs[j];
-            let (wi, hi, dai, bi) = sh[i];
-            let (wj, hj, daj, bj) = sh[j];
+            let (_, _, dai, bi) = sh(i);
+            let (_, _, daj, bj) = sh(j);
+            let (ki, kj) = (&cor[i], &cor[j]);
             for k in 0..4 {
                 // corner of i: r = h + o_i;  g = u.r - d
-                let (ox, oy, oxa, oya) = corner_wh(ci, si, k, wi, hi);
+                let (ox, oy, oxa, oya) = (ki[4 * k], ki[4 * k + 1], ki[4 * k + 2], ki[4 * k + 3]);
                 let (rx, ry) = (hx + ox, hy + oy);
                 let (fv, dg) = term(ux * rx + uy * ry - d + rr, p.lam[k], mu);
                 f += fv;
@@ -392,7 +417,7 @@ impl Prob {
                     if bi != usize::MAX { g[bi] += dg * (ux * oxa + uy * oya) * dai; }
                 }
                 // corner of j: r' = -h + o_j;  g = d - u.r'
-                let (ox, oy, oxa, oya) = corner_wh(cj, sj, k, wj, hj);
+                let (ox, oy, oxa, oya) = (kj[4 * k], kj[4 * k + 1], kj[4 * k + 2], kj[4 * k + 3]);
                 let (rx, ry) = (-hx + ox, -hy + oy);
                 let (fv, dg2) = term(d - (ux * rx + uy * ry) + rr, p.lam[4 + k], mu);
                 f += fv;
@@ -414,12 +439,13 @@ impl Prob {
             g[o + 2 * pk] += gphi;
             g[o + 2 * pk + 1] += gd;
         }
-        let af = anchor_flags();                   // anchored frozen squares: d/ds of their x / y (11-08)
-        for (i, &(ax, ay)) in af.iter().enumerate() { if ax != 0.0 { g[3 * n] += ax * g[3 * i]; } if ay != 0.0 { g[3 * n] += ay * g[3 * i + 1]; } }
+        {                                          // anchored frozen squares: d/ds of their x / y (11-08)
+            let an = ANCHOR.read().unwrap();
+            for (i, q) in an.iter().enumerate() { let (ax, ay) = (q.0, q.1); if ax != 0.0 { g[3 * n] += ax * g[3 * i]; } if ay != 0.0 { g[3 * n] += ay * g[3 * i + 1]; } }
+        }
         if self.fix_s { g[3 * n] = 0.0; }
-        let fz = frozen_mask(n);
         if !fz.is_empty() {
-            for i in 0..n { if fz[i] { g[3 * i] = 0.0; g[3 * i + 1] = 0.0; g[3 * i + 2] = 0.0; if sh[i].3 != usize::MAX { g[sh[i].3] = 0.0; } } }
+            for i in 0..n { if fz[i] { g[3 * i] = 0.0; g[3 * i + 1] = 0.0; g[3 * i + 2] = 0.0; if sh(i).3 != usize::MAX { g[sh(i).3] = 0.0; } } }
         }
         f
     }
@@ -1427,7 +1453,7 @@ fn lbfgs(f: &mut dyn FnMut(&[f64], &mut [f64]) -> f64, v: &mut [f64], maxit: usi
     let mut alpha = vec![0.0; m];
     let mut spare: Option<(Vec<f64>, Vec<f64>)> = None;
     let mut stall = 0;
-    let ginf = |g: &[f64]| g.iter().fold(0.0f64, |a, &b| a.max(b.abs()));
+    let ginf = |g: &[f64]| max_abs(g);
     for _ in 0..maxit {
         if ginf(&g) < gtol || stopped() { break; }
         for (dq, &gq) in d.iter_mut().zip(&g) { *dq = -gq; }
@@ -1546,6 +1572,20 @@ fn sincos_batch(xs: &[f64], so: &mut [f64], co: &mut [f64]) {
         co[i] = if ((qi + 1) & 2) != 0 { -b } else { b };
     }
     for i in 0..n { if !(xs[i].abs() < 1e5) { let (s, c) = xs[i].sin_cos(); so[i] = s; co[i] = c; } }
+}
+
+/// max |x_i| (0 for an empty slice; NaN entries ignored, as f64::max does): 8 lanes of f64::max, then the lane max.
+/// max is exact and order-independent (and f64::max drops NaN at every step), so this equals the sequential fold
+/// bit for bit (perf 11-14, item 3; the fold stayed scalar).
+#[inline]
+fn max_abs(g: &[f64]) -> f64 {
+    let mut m = [0.0f64; 8];
+    let ch = g.chunks_exact(8);
+    let rem = ch.remainder();
+    for c in ch { for l in 0..8 { m[l] = m[l].max(c[l].abs()); } }
+    let mut t = m.iter().fold(0.0f64, |a, &b| a.max(b));
+    for &x in rem { t = t.max(x.abs()); }
+    t
 }
 
 #[inline]
