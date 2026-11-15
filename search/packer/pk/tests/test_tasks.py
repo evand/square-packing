@@ -184,6 +184,48 @@ def main():
     t('limit', '0'); t('add', 'held', '--', 'true'); time.sleep(1.5)
     assert ' 1 ' in [l for l in t('ls').splitlines() if l.startswith('held')][0]
     t('limit', '2'); assert t('wait', 'held').strip().endswith('done')
+
+    # 11-15 prio now: starts with the pool at its limit (over it); ordinary units wait until the load is back under;
+    # limit 0 holds it; rows at prio 0-2 keep their order and names
+    def running(c):
+        return db.execute("SELECT COUNT(*) FROM unit WHERE campaign=? AND state='running'", (c,)).fetchone()[0]
+    t('limit', '2')
+    for _ in range(2):
+        t('add', 'full', '--', 'sleep', '8')
+    time.sleep(1); assert running('full') == 2
+    t('add', 'queued', '--prio', 'high', '--', 'true')
+    t('add', 'urgent', '--prio', 'now', '--', 'sleep', '2')
+    time.sleep(1)
+    assert running('urgent') == 1 and running('full') == 2, (running('urgent'), running('full'))   # 3 running, limit 2
+    assert db.execute("SELECT COUNT(*) FROM unit WHERE campaign='queued' AND state='pending'").fetchone()[0] == 1
+    assert [l for l in t('ls').splitlines() if l.startswith('urgent')][0].split()[1] == 'now'
+    assert t('wait', 'urgent').strip().endswith('done')
+    time.sleep(0.5)                            # urgent ended, full still runs: 2 = limit, so queued still waits
+    assert db.execute("SELECT COUNT(*) FROM unit WHERE campaign='queued' AND state='pending'").fetchone()[0] == 1
+    assert t('wait', 'queued').strip().endswith('done') and t('wait', 'full').strip().endswith('done')
+    # at most `limit` now units over the limit; the rest wait for those (or for room under the limit)
+    for _ in range(5):
+        t('add', 'urgent2', '--prio', 'now', '--', 'sleep', '2')
+    time.sleep(1); assert running('urgent2') == 2, running('urgent2')
+    assert t('wait', 'urgent2').strip().endswith('done')
+    # a now repeat campaign takes one extra slot, more only within the limit
+    t('limit', '1'); t('add', 'full', '--', 'sleep', '4'); time.sleep(0.5)
+    t('repeat', 'urgrep', '--budget', '1', '--prio', 'now', '--', 'sleep', '3'); time.sleep(1.5)
+    assert running('urgrep') == 1, running('urgrep')
+    t('cancel', 'urgrep', '--kill'); t('wait', 'full')
+    t('limit', '0'); t('add', 'urgent3', '--prio', 'now', '--', 'true'); time.sleep(1.5)
+    assert running('urgent3') == 0 and ' 1 ' in [l for l in t('ls').splitlines() if l.startswith('urgent3')][0]
+    t('limit', '2'); assert t('wait', 'urgent3').strip().endswith('done')
+    # PK_PRIO=now reaches an Executor's units
+    os.environ['PK_PRIO'] = 'now'
+    with tasks.Executor('calls_now') as ex:
+        assert ex.submit(square, 3).result(60) == 9
+    del os.environ['PK_PRIO']
+    assert db.execute("SELECT prio FROM campaign WHERE name='calls_now'").fetchone()[0] == -1
+    # old rows: prio 0-2 unchanged (the first test's campaigns), names in ls
+    assert dict(db.execute("SELECT name, prio FROM campaign WHERE name IN ('hi', 'no', 'lo')")) == dict(hi=0, no=1, lo=2)
+    ls_ = {l.split()[0]: l.split()[1] for l in t('ls').splitlines()[1:-1]}
+    assert (ls_['idle'], ls_['bad'], ls_['tick'], ls_['urgent']) == ('low', 'normal', 'high', 'now'), ls_
     print('tasks: ok')
 
 
