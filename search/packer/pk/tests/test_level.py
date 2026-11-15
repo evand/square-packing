@@ -153,6 +153,20 @@ def test_decay():
     assert L.probs(cfg)['worse'] == V['worse']['p']
 
 
+def test_rule_queues_only_rows_below_level():
+    from pk import tasks
+    st, a, b = _store()
+    c, _ = st.add(five(2.9005), 'register:x', 'someone')
+    st.raise_status(c, 'level1')
+    Q, orig = [], tasks.add
+    tasks.add = lambda name, cmds, prio='normal', cwd=None: Q.append((name, cmds)) or len(cmds)
+    try:
+        assert L.queue(st, [a, b, c], cfg) == 1
+    finally:
+        tasks.add = orig
+    assert Q[0][0] == 'level' and Q[0][1][0][-2:] == ['--ids', str(a)]
+
+
 if __name__ == '__main__':
     for k, f in list(globals().items()):
         if k.startswith('test_'):

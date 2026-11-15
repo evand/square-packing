@@ -33,7 +33,7 @@ Unit log (pk/unitlog.py; src 'level'): per raised packing one `decision` row (ar
 start and final side, store ids) and one `unit` row per step (arm 'level.<component>', did = the decision): n, par
 [start id], s_par = side before the step, s = side after it (the kept side), cpu, st (ok / diverged / infeasible /
 timeout / rejected for lines), prop = the component's inclusion probability, info: pos, before (components run before
-it), ver, bucket (source class of the raised row), kept, s_out (the stage's own output side), s_best.
+it), ver, bucket (source class of the raised row, '/old' when it carries a done_tag), kept, s_out (the stage's own output side), s_best.
 
   python3 -m pk.level raise --ids ID ...   [--force] [--seed S] [--dry]    one pool unit (react rule `level`)
   python3 -m pk.level select [--ns 2-1000] [--ids ...]                      what the rule would queue
@@ -258,8 +258,8 @@ def raise_rows(st, ids, cfg=None, force=False, seed=None, write=True, log=print,
         src = st.db.execute('SELECT source FROM sighting WHERE packing=? ORDER BY rowid LIMIT 1', (pid,)).fetchone()
         src = src[0] if src else None
         bk = bucket(cfg, src)
-        if 'requenched' in (r['tags'] or '') and bk != 'converge':
-            bk = 'converge'                                        # converge-era rows: a start converge already tagged
+        if any(x in (r['tags'] or '') for x in cfg['select'].get('done_tags') or []):
+            bk += '/old'                                           # already marked by the old converge step (force runs)
         useed = rng.randrange(1 << 30)
         plan = draw_plan(cfg, P, random.Random(useed))
         common = dict(src='level', n0=n, n=n, pn=[n], s_best=b, trig=trig)
