@@ -14,7 +14,9 @@ Row fields (schema v1; absent = unknown):
   status | 'aggregate': a backfilled row standing for many units), pool (the pool unit '<campaign>:<id>' the writing
   process runs in), did (the decision this row belongs to), src (the writer: coordinator / driver),
   campaign (pool campaign, for joining pool CPU), trig (what caused it: 'campaign:<name>', 'rule:<name>:<row id>',
-  'unit:<uid>', 'manual'), arm (the stage chain or generator arm), code (versions of the public repo and every plugin
+  'unit:<uid>', 'manual'), arm (the stage chain or generator arm), av (the arm's declared version: an integer bumped by
+  hand when the arm's behaviour changes, from the writer's arm registry; absent = 0, which is also every row written
+  before versions were declared; analyses pool tries by (arm, av), not by code hash), code (versions of the public repo and every plugin
   repo: '<hash>[+<dirty hash>]'), host, pid, t0, t1 (epoch s), cpu, wall (s; process CPU incl. waited children),
   n0 (input n), n (landing n), par (inputs: store ids as ints; other inputs as strings, see REFS), pn (their n),
   s_par (main parent's side), s_best (the landing n's best side at the start, when known), prm (parameters actually
