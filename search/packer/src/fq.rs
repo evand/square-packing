@@ -113,6 +113,23 @@ static DIVERGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 static TRAJ_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static TRAJ: std::sync::Mutex<Vec<(usize, f64, f64, f64, f64)>> = std::sync::Mutex::new(Vec::new());
 const PAIR_CAP: usize = 30;
+// FQ_DIVLOG=1 (11-14, measurement only; stdout and outputs unchanged): per quench phase, the side against the area
+// bound of the free squares (container area >= n_free x the rounded square's area 1 - (4 - pi) r^2) after every outer
+// iteration, the first time it drops below the bound (and 1 % / 5 % below), and when the pair-list guard fires; one
+// `divlog {json}` line on stderr per run_quench.  Sizes an area-bound early stop for diverged relaxes.
+fn divlog_on() -> bool { static D: OnceLock<bool> = OnceLock::new(); *D.get_or_init(|| std::env::var("FQ_DIVLOG").map(|v| v != "0").unwrap_or(false)) }
+struct DivLog { t0: Option<Instant>, phase: usize, first: [Option<(usize, usize, f64)>; 3], div_t: Option<f64>, phases: Vec<String> }
+static DIVLOG: std::sync::Mutex<DivLog> = std::sync::Mutex::new(DivLog { t0: None, phase: 0, first: [None; 3], div_t: None, phases: Vec::new() });
+const DIV_MARGINS: [f64; 3] = [0.0, 0.01, 0.05];
+/// smallest side whose container holds the free squares' area at corner radius r: (s + dx)(s + dy) = n_free (1 - (4 - pi) r^2)
+fn area_bound(n: usize) -> f64 {
+    let fz = frozen_mask(n);
+    let nf = if fz.is_empty() { n } else { fz.iter().filter(|&&b| !b).count() };
+    let r = rnd();
+    let a = nf as f64 * (1.0 - (4.0 - std::f64::consts::PI) * r * r);
+    let (dx, dy) = (rdx(), rdy());
+    (-(dx + dy) + ((dx - dy) * (dx - dy) + 4.0 * a).sqrt()) / 2.0
+}
 fn wall_skip() -> bool { static W: OnceLock<bool> = OnceLock::new(); *W.get_or_init(|| std::env::var("FQ_WALLSKIP").map(|v| v != "0").unwrap_or(true)) }
 fn late() -> bool { DEADLINE.read().unwrap().map_or(false, |d| Instant::now() >= d) }
 fn stopped() -> bool { DIVERGED.load(Ordering::Relaxed) || late() }
@@ -1798,6 +1815,11 @@ fn quench(s0: f64, x0: &[f64], o: &QOpt) -> (f64, Vec<f64>, usize, usize, f64, P
     let traj = TRAJ_ON.load(Ordering::Relaxed);
     let tq = Instant::now();
     let mut nstall = 0;
+    let dl = divlog_on();
+    let (slb, mut dmin, mut dfirst, phase) = if dl {
+        let mut g = DIVLOG.lock().unwrap(); g.phase += 1;
+        (area_bound(n), f64::INFINITY, [None::<usize>; 3], g.phase)
+    } else { (0.0, 0.0, [None; 3], 0) };
     while outer < o.max_outer && !stopped() {
         outer += 1;
         let mut v = p.pack(&x, s);
@@ -1812,6 +1834,18 @@ fn quench(s0: f64, x0: &[f64], o: &QOpt) -> (f64, Vec<f64>, usize, usize, f64, P
         p.unpack(&v);
         x.copy_from_slice(&v[..3 * n]);
         s = v[3 * n];
+        if dl {
+            let ratio = s / slb;
+            dmin = dmin.min(ratio);
+            let mut g = DIVLOG.lock().unwrap();
+            let el = g.t0.map_or(0.0, |t| t.elapsed().as_secs_f64());
+            for (m, &mg) in DIV_MARGINS.iter().enumerate() {
+                if ratio < 1.0 - mg {
+                    if dfirst[m].is_none() { dfirst[m] = Some(outer); }
+                    if g.first[m].is_none() { g.first[m] = Some((phase, outer, el)); }
+                }
+            }
+        }
         // pair list still valid?
         let mut dmax: f64 = 0.0;
         for i in 0..n {
@@ -1822,7 +1856,10 @@ fn quench(s0: f64, x0: &[f64], o: &QOpt) -> (f64, Vec<f64>, usize, usize, f64, P
             p.rebuild(&x, cut);
             xref = x.clone();
             if o.verbose { eprintln!("  rebuild: {} pairs", p.pairs.len()); }
-            if p.pairs.len() > PAIR_CAP * n { DIVERGED.store(true, Ordering::Relaxed); }
+            if p.pairs.len() > PAIR_CAP * n {
+                DIVERGED.store(true, Ordering::Relaxed);
+                if dl { let mut g = DIVLOG.lock().unwrap(); if g.div_t.is_none() { g.div_t = Some(g.t0.map_or(0.0, |t| t.elapsed().as_secs_f64())); } }
+            }
             if traj { TRAJ.lock().unwrap().push((outer, s, f64::NAN, p.mu, tq.elapsed().as_secs_f64())); }
             continue; // re-solve with the new list before judging violation
         }
@@ -1839,6 +1876,13 @@ fn quench(s0: f64, x0: &[f64], o: &QOpt) -> (f64, Vec<f64>, usize, usize, f64, P
         }
         if viol > 0.25 * prev_v && p.mu < o.mu_max { p.mu *= 10.0; }
         prev_v = viol;
+    }
+    if dl {
+        let mut g = DIVLOG.lock().unwrap();
+        let el = g.t0.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        let f = |q: Option<usize>| q.map_or("null".to_string(), |v| v.to_string());
+        g.phases.push(format!("{{\"phase\": {phase}, \"r\": {:.4}, \"s_lb\": {slb:.9}, \"s_end\": {s:.9}, \"min_ratio\": {dmin:.6}, \"first_below\": [{}, {}, {}], \"outer\": {outer}, \"t_end\": {el:.3}, \"sec\": {:.3}}}",
+                              rnd(), f(dfirst[0]), f(dfirst[1]), f(dfirst[2]), tq.elapsed().as_secs_f64()));
     }
     (s, x, nev, outer, viol, p)
 }
@@ -1931,6 +1975,7 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
         let dl: f64 = arg(&a, "--deadline", 0.0);
         *DEADLINE.write().unwrap() = if dl > 0.0 { Some(t0 + std::time::Duration::from_secs_f64(dl)) } else { None };
         DIVERGED.store(false, Ordering::Relaxed);
+        if divlog_on() { *DIVLOG.lock().unwrap() = DivLog { t0: Some(t0), phase: 0, first: [None; 3], div_t: None, phases: Vec::new() }; }
         TRAJ.lock().unwrap().clear();
         let want_traj = a.iter().any(|t| t == "--traj");
         set_rect(arg(&a, "--rect-dx", 0.0), arg(&a, "--rect-dy", 0.0));
@@ -2094,6 +2139,13 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
         let extra = format!(", \"deadline\": {}, \"diverged\": {}{}", late(), DIVERGED.load(Ordering::Relaxed),
                             if want_traj { format!(", \"traj\": [{}]", tr.iter().map(|q| format!("[{},{:.12},{:.3e},{:.1e},{:.4}]", q.0, q.1, q.2, q.3, q.4)).collect::<Vec<_>>().join(",")) } else { String::new() });
         let json = json_finite(&(json[..json.len() - 1].to_string() + &extra + "}"));
+        if divlog_on() {
+            let g = DIVLOG.lock().unwrap();
+            let fb = |q: Option<(usize, usize, f64)>| q.map_or("null".to_string(), |(p, o, t)| format!("[{p}, {o}, {t:.3}]"));
+            eprintln!("divlog {{\"n\": {n}, \"s\": {sr:.12}, \"diverged\": {}, \"deadline\": {}, \"sec\": {:.3}, \"div_t\": {}, \"first_below\": [{}, {}, {}], \"margins\": [0, 0.01, 0.05], \"phases\": [{}]}}",
+                      DIVERGED.load(Ordering::Relaxed), late(), t0.elapsed().as_secs_f64(), g.div_t.map_or("null".to_string(), |t| format!("{t:.3}")),
+                      fb(g.first[0]), fb(g.first[1]), fb(g.first[2]), g.phases.join(", "));
+        }
         (json, sr, xq)
 }
 
