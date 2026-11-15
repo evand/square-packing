@@ -10,7 +10,9 @@ any number of concurrent processes).  A failure to log never fails the unit: it 
 `runs/unitlog/failures.log`).
 
 Row fields (schema v1; absent = unknown):
-  v, uid, lvl ('unit' | 'decision'), did (the decision this row belongs to), src (the writer: coordinator / driver),
+  v, uid, lvl ('unit' | 'decision' | 'pool': one per pool unit, written by pk/tasks.py with its command, CPU and exit
+  status | 'aggregate': a backfilled row standing for many units), pool (the pool unit '<campaign>:<id>' the writing
+  process runs in), did (the decision this row belongs to), src (the writer: coordinator / driver),
   campaign (pool campaign, for joining pool CPU), trig (what caused it: 'campaign:<name>', 'rule:<name>:<row id>',
   'unit:<uid>', 'manual'), arm (the stage chain or generator arm), code (versions of the public repo and every plugin
   repo: '<hash>[+<dirty hash>]'), host, pid, t0, t1 (epoch s), cpu, wall (s; process CPU incl. waited children),
@@ -194,6 +196,8 @@ def finish(row):
     row.setdefault('lvl', 'unit')
     row.setdefault('host', socket.gethostname())
     row.setdefault('pid', os.getpid())
+    if row.get('lvl') != 'pool':
+        row.setdefault('pool', os.environ.get('PK_POOL_UNIT'))   # the pool unit this process runs in (pk/tasks.py)
     if 'code' not in row:
         row['code'] = code_version()
     if 'fl' not in row and row.get('s') is not None:
