@@ -12,7 +12,7 @@ Cursor per rule: runs/tasks/react.json (a new rule starts at the current end of 
 from __future__ import annotations
 import fcntl, json, os, sys
 from .store import Store
-from . import tasks
+from . import tasks, unitlog
 
 CURSOR = os.path.join(tasks.DIR, 'react.json')
 HOLD = os.path.join(tasks.DIR, 'react.hold')
@@ -60,7 +60,11 @@ def run_pass():
         R = st.db.execute('SELECT id, tags FROM packing WHERE id>? ORDER BY id LIMIT ?', (c, MAX_ROWS)).fetchall()
         ids = [i for i, t in R if HOLD_TAG not in t]          # rows of a held experiment (`pk.py try --hold`) skipped
         if ids and not held:
-            print(f'{name}: {len(ids)} rows -> {f(st, ids)}', flush=True)
+            with unitlog.decision(f'react.{name}', src='react', trig=f'rule:{name}:{ids[0]}-{ids[-1]}', par=ids[:200],
+                                  info=dict(rows=len(ids))) as d:          # 11-14: one decision row per rule firing
+                k = f(st, ids)
+                d.out(st='ok' if k else 'none', info=dict(rows=len(ids), queued=k if isinstance(k, (int, float)) else str(k)[:200]))
+            print(f'{name}: {len(ids)} rows -> {k}', flush=True)
             rows += len(ids)
         cur[name] = R[-1][0] if R else c
         with open(CURSOR + '.tmp', 'w') as o:          # per rule: a failing rule does not repeat the others
