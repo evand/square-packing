@@ -18,7 +18,7 @@ worker above; the battery).  Same flags -> byte-identical packing output in both
 tasks/packer-arch-2026-10-14/refactor-check.md).
 """
 from __future__ import annotations
-import atexit, threading, json, math, os, subprocess, time
+import atexit, hashlib, random, threading, json, math, os, subprocess, time, zlib
 from dataclasses import dataclass, field, fields, asdict, replace
 import numpy as np
 from .packing import Packing
@@ -304,12 +304,14 @@ def read_cfg(path):
 @dataclass
 class FQRun:
     """One `fq quench` (either mode).  stdout = fq's stdout (the JSON line; serve mode: the same line + newline),
-    out = the output file (fq's --out text, byte-identical in both modes) or None if fq wrote none."""
+    out = the output file (fq's --out text, byte-identical in both modes) or None if fq wrote none.
+    cached: the result came from the result cache (PK_FQ_CACHE), not from running fq."""
     argv: list
     returncode: int
     stdout: str
     stderr: str
     out: str | None
+    cached: bool = False
 
     def stats(self, whole=False):
         """fq's JSON (last stdout line; whole=True: json.loads(stdout), as hop.quench always parsed it)."""
@@ -322,6 +324,100 @@ class FQRun:
 def fq_cmd(inp, out, opt: QOpt, binary=None):
     """`fq quench` argv: [fq, quench, --in, INP, --out, OUT, *opt.args()] (fqreplay's recorder relies on this order)."""
     return [binary or FQ_BIN, 'quench', '--in', inp] + (['--out', out] if out else []) + opt.args()
+
+
+# ---------------------------------------------------------------- result cache (11-14; off by default)
+# PK_FQ_CACHE=DIR turns it on: a quench whose (fq binary content, mode, flags, FQ_* environment, input file bytes) was
+# seen before returns the stored stdout and output file instead of running fq.  fq is deterministic given those (a kick
+# carries its seed in the flags), so a hit is bit-identical to a re-run, by construction.  A run is stored only if it
+# exited 0, wrote an output file and did not stop at --deadline (a wall-clock cut is not a function of the input); runs
+# with --dump-lp (a side effect) or --v are never cached.  Entries: DIR/ab/<sha256>.z (zlib of a JSON {stdout, out}),
+# written to a temp file and renamed (atomic: concurrent workers at most write the same entry twice).  Bounded:
+# PK_FQ_CACHE_MB (default 2000); about one write in 200 checks the total and deletes the least recently used entries
+# (mtime, refreshed on every hit) down to 80 %.  A corrupt or vanished entry is a miss.
+_BIN_HASH = {}
+
+
+def _bin_hash(path):
+    """sha256 of the fq binary's bytes, cached per (path, size, mtime)"""
+    st = os.stat(path)
+    k = (os.path.realpath(path), st.st_size, st.st_mtime_ns)
+    if k not in _BIN_HASH:
+        h = hashlib.sha256()
+        with open(path, 'rb') as f:
+            for b in iter(lambda: f.read(1 << 20), b''):
+                h.update(b)
+        _BIN_HASH[k] = h.hexdigest()
+    return _BIN_HASH[k]
+
+
+def _cache_dir():
+    return os.environ.get('PK_FQ_CACHE') or None
+
+
+def _cache_key(binary, mode, opt: QOpt, inp_bytes):
+    if opt.dump_lp or opt.v:
+        return None
+    env = sorted((k, v) for k, v in os.environ.items() if k.startswith('FQ_'))
+    h = hashlib.sha256()
+    h.update(json.dumps([_bin_hash(binary), mode, opt.args(), env]).encode())
+    h.update(b'\0'); h.update(inp_bytes)
+    return h.hexdigest()
+
+
+def _cache_get(key):
+    p = os.path.join(_cache_dir(), key[:2], key + '.z')
+    try:
+        with open(p, 'rb') as f:
+            d = json.loads(zlib.decompress(f.read()))
+        os.utime(p)                                   # LRU: the newest use
+        return d
+    except (OSError, ValueError, zlib.error):
+        return None
+
+
+def _cache_put(key, stdout, out_text):
+    d = os.path.join(_cache_dir(), key[:2])
+    try:
+        os.makedirs(d, exist_ok=True)
+        tmp = os.path.join(d, f'.{key}.{os.getpid()}.tmp')
+        with open(tmp, 'wb') as f:
+            f.write(zlib.compress(json.dumps(dict(stdout=stdout, out=out_text)).encode(), 1))
+        os.replace(tmp, os.path.join(d, key + '.z'))
+        if random.random() < 1 / 200:
+            _cache_prune()
+    except OSError:
+        pass
+
+
+def _cache_prune():
+    cap = float(os.environ.get('PK_FQ_CACHE_MB', 2000)) * 1e6
+    ents = []
+    for root, _, files in os.walk(_cache_dir()):
+        for fn in files:
+            if fn.endswith('.z'):
+                try:
+                    st = os.stat(os.path.join(root, fn)); ents.append((st.st_mtime, st.st_size, os.path.join(root, fn)))
+                except OSError:
+                    pass
+    tot = sum(e[1] for e in ents)
+    if tot <= cap:
+        return
+    for _, sz, p in sorted(ents):
+        try:
+            os.remove(p); tot -= sz
+        except OSError:
+            pass
+        if tot <= 0.8 * cap:
+            break
+
+
+def _cacheable(stdout):
+    try:
+        st = json.loads(stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return False
+    return 'error' not in st and not st.get('deadline')
 
 
 def fq_quench(inp, opt: QOpt = QOpt(), *, out=None, tmp=None, mode='subprocess', binary=None, timeout=None,
@@ -341,8 +437,21 @@ def fq_quench(inp, opt: QOpt = QOpt(), *, out=None, tmp=None, mode='subprocess',
             write_cfg(path, inp[0], inp[1], mod90=mod90)
             inp = path
         argv = fq_cmd(inp, out, opt, binary)
+        key = None
+        if _cache_dir():
+            with open(inp, 'rb') as f:
+                key = _cache_key(binary or FQ_BIN, mode, opt, f.read())
+            hit = key and _cache_get(key)
+            if hit:
+                with open(out, 'w') as f:
+                    f.write(hit['out'])
+                return FQRun(argv, 0, hit['stdout'], '', out, cached=True)
         r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
-        return FQRun(argv, r.returncode, r.stdout, r.stderr, out if os.path.exists(out) else None)
+        res = FQRun(argv, r.returncode, r.stdout, r.stderr, out if os.path.exists(out) else None)
+        if key and res.returncode == 0 and res.out and _cacheable(res.stdout):
+            with open(res.out) as f:
+                _cache_put(key, res.stdout, f.read())
+        return res
     if mode != 'serve':
         raise ValueError(mode)
     if opt.dump_lp:
