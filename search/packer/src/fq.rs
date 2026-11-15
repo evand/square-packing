@@ -113,6 +113,23 @@ static DIVERGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 static TRAJ_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static TRAJ: std::sync::Mutex<Vec<(usize, f64, f64, f64, f64)>> = std::sync::Mutex::new(Vec::new());
 const PAIR_CAP: usize = 30;
+// FQ_DIVLOG=1 (11-14, measurement only; stdout and outputs unchanged): per quench phase, the side against the area
+// bound of the free squares (container area >= n_free x the rounded square's area 1 - (4 - pi) r^2) after every outer
+// iteration, the first time it drops below the bound (and 1 % / 5 % below), and when the pair-list guard fires; one
+// `divlog {json}` line on stderr per run_quench.  Sizes an area-bound early stop for diverged relaxes.
+fn divlog_on() -> bool { static D: OnceLock<bool> = OnceLock::new(); *D.get_or_init(|| std::env::var("FQ_DIVLOG").map(|v| v != "0").unwrap_or(false)) }
+struct DivLog { t0: Option<Instant>, phase: usize, first: [Option<(usize, usize, f64)>; 3], div_t: Option<f64>, phases: Vec<String> }
+static DIVLOG: std::sync::Mutex<DivLog> = std::sync::Mutex::new(DivLog { t0: None, phase: 0, first: [None; 3], div_t: None, phases: Vec::new() });
+const DIV_MARGINS: [f64; 3] = [0.0, 0.01, 0.05];
+/// smallest side whose container holds the free squares' area at corner radius r: (s + dx)(s + dy) = n_free (1 - (4 - pi) r^2)
+fn area_bound(n: usize) -> f64 {
+    let fz = frozen_mask(n);
+    let nf = if fz.is_empty() { n } else { fz.iter().filter(|&&b| !b).count() };
+    let r = rnd();
+    let a = nf as f64 * (1.0 - (4.0 - std::f64::consts::PI) * r * r);
+    let (dx, dy) = (rdx(), rdy());
+    (-(dx + dy) + ((dx - dy) * (dx - dy) + 4.0 * a).sqrt()) / 2.0
+}
 fn wall_skip() -> bool { static W: OnceLock<bool> = OnceLock::new(); *W.get_or_init(|| std::env::var("FQ_WALLSKIP").map(|v| v != "0").unwrap_or(true)) }
 fn late() -> bool { DEADLINE.read().unwrap().map_or(false, |d| Instant::now() >= d) }
 fn stopped() -> bool { DIVERGED.load(Ordering::Relaxed) || late() }
@@ -266,6 +283,12 @@ struct Prob {
     b: Vec<f64>, // soft squares (pre-stage): per-square shape variable, a_i = eps tanh(b_i); empty = rigid
 }
 
+/// Per-thread buffers of Prob::eval (perf 11-14): angles, their sines / cosines, separator angles and theirs, and the
+/// 4 corners (ox, oy, oxa, oya) of every square; resized per evaluation, never shrunk.
+#[derive(Default)]
+struct Scratch { th: Vec<f64>, so: Vec<f64>, co: Vec<f64>, ph: Vec<f64>, pso: Vec<f64>, pco: Vec<f64>, cor: Vec<[f64; 16]> }
+thread_local! { static EVAL_SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default()); }
+
 #[inline]
 fn term(g: f64, lam: f64, mu: f64) -> (f64, f64) {
     // lam == 0 (inactive constraints, the common case): the general formulas without the two divisions, bit-identical
@@ -301,48 +324,69 @@ impl Prob {
     }
 
     /// Augmented Lagrangian value and gradient.
+    /// Perf 11-14 (item 3), bit-identical: the 4 corners of every square computed once per evaluation (they were
+    /// recomputed for each of its ~7 pairs and its walls), angle / sincos / corner buffers reused across evaluations
+    /// (thread-local scratch), the frozen mask and anchor flags read under their locks instead of cloned, and no
+    /// per-square shape vector for rigid squares.  Every value is computed by the same expressions in the same order.
     fn eval(&self, v: &[f64], g: &mut [f64]) -> f64 {
+        EVAL_SCRATCH.with(|sc| self.eval_with(v, g, &mut sc.borrow_mut()))
+    }
+
+    fn eval_with(&self, v: &[f64], g: &mut [f64], sc: &mut Scratch) -> f64 {
         let n = self.n;
         let va: Vec<f64>;
         let v: &[f64] = if anchors_on() { va = { let mut c = v.to_vec(); anchor_pos(&mut c, v[3 * n]); c }; &va } else { v };
         let mu = self.mu;
-        for q in g.iter_mut() { *q = 0.0; }
+        g.fill(0.0);
         let s = v[3 * n];
         let mut f = if self.fix_s { 0.0 } else { s };
         g[3 * n] = if self.fix_s { 0.0 } else { 1.0 };
-        let mut cs = vec![(0.0, 0.0); n];
         let fsc = fast_sc();
         let np = self.pairs.len();
-        let (mut pso, mut pco) = (Vec::new(), Vec::new());
+        let o = 3 * n + 1;
+        let Scratch { th, so, co, ph, pso, pco, cor } = sc;
+        th.clear(); th.extend((0..n).map(|i| v[3 * i + 2]));
+        so.resize(n, 0.0); co.resize(n, 0.0);
         if fsc {
             // vectorised sincos of every angle in two batches (<= 2 ulp vs libm), default since 10-13 (PACKER "Q11"); FQ_FASTSC=0 = libm
-            let th: Vec<f64> = (0..n).map(|i| v[3 * i + 2]).collect();
-            let (mut so, mut co) = (vec![0.0; n], vec![0.0; n]);
-            sincos_batch(&th, &mut so, &mut co);
-            for i in 0..n { cs[i] = (co[i], so[i]); }
-            let o = 3 * n + 1;
-            let ph: Vec<f64> = (0..np).map(|pk| v[o + 2 * pk]).collect();
-            pso = vec![0.0; np]; pco = vec![0.0; np];
-            sincos_batch(&ph, &mut pso, &mut pco);
+            sincos_batch(th, so, co);
+            ph.clear(); ph.extend((0..np).map(|pk| v[o + 2 * pk]));
+            pso.resize(np, 0.0); pco.resize(np, 0.0);
+            sincos_batch(ph, pso, pco);
         } else {
-            for i in 0..n { let t = v[3 * i + 2]; cs[i] = (t.cos(), t.sin()); }
+            for i in 0..n { let t = th[i]; co[i] = t.cos(); so[i] = t.sin(); }
         }
-        let sh = self.shapes(v);
+        // per-square shape (w, h, da/db, index of b in v): rigid squares (the common case) need no vector
+        let soft = self.b.len() == n && soft_eps() != 0.0;
+        let shv = if soft { self.shapes(v) } else { Vec::new() };
+        let sh = |i: usize| if soft { shv[i] } else { (1.0, 1.0, 0.0, usize::MAX) };
+        // the 4 corners of every square, once: corner_wh(c, s, k, w, h) = (ox, oy, oxa, oya) at cor[i][4k..4k + 4]
+        cor.resize(n, [0.0; 16]);
+        for i in 0..n {
+            let (c, sn) = (co[i], so[i]);
+            let (wi, hi, _, _) = sh(i);
+            let ci = &mut cor[i];
+            for k in 0..4 {
+                let (ox, oy, oxa, oya) = corner_wh(c, sn, k, wi, hi);
+                ci[4 * k] = ox; ci[4 * k + 1] = oy; ci[4 * k + 2] = oxa; ci[4 * k + 3] = oya;
+            }
+        }
+        let fzg = FROZEN.read().unwrap();          // = frozen_mask(n), without the clone
+        let fz: &[bool] = if fzg.len() == n && fzg.iter().any(|&b| b) { &fzg[..] } else { &[] };
         // container / rounding knobs read once per evaluation (same values as per corner; perf 10-13, bit-identical)
         let (r, wx, wy) = (rnd(), s + rdx(), s + rdy());
         // walls.  A square whose circumscribed circle clears all four walls with zero multipliers contributes only -0.0
         // to f and nothing to g: skip its 16 terms, bit-identical (FQ_WALLSKIP=0 restores the full loop)
         let wskip = self.b.is_empty() && wall_skip();
         let wm = H * SQRT2 * (1.0 + 1e-12);
-        let fzw = frozen_mask(n);                  // frozen squares: no wall terms (11-05)
         for i in 0..n {
-            if !fzw.is_empty() && fzw[i] { continue; }
-            let (c, sn) = cs[i];
+            if !fz.is_empty() && fz[i] { continue; }              // frozen squares: no wall terms (11-05)
             let (x, y) = (v[3 * i], v[3 * i + 1]);
             if wskip && x - wm > r && x + wm < wx - r && y - wm > r && y + wm < wy - r && self.wlam[16 * i..16 * i + 16].iter().all(|&l| l == 0.0) { continue; }
-            let (wi, hi, dab, bi) = sh[i];
+            let (_, _, dab, bi) = sh(i);
+            let ci = &cor[i];
             for k in 0..4 {
-                let (ox, oy, oxa, oya) = corner_wh(c, sn, k, wi, hi);
+                let (ox, oy, oxa, oya) = (ci[4 * k], ci[4 * k + 1], ci[4 * k + 2], ci[4 * k + 3]);
                 let (px, py) = (x + ox, y + oy);
                 let gs = [-px + r, px - wx + r, -py + r, py - wy + r];
                 for w in 0..4 {
@@ -365,7 +409,6 @@ impl Prob {
             }
         }
         // pairs
-        let o = 3 * n + 1;
         let rr = rnd();
         for (pk, p) in self.pairs.iter().enumerate() {
             let (i, j) = (p.i, p.j);
@@ -374,13 +417,12 @@ impl Prob {
             let (ux, uy) = if fsc { (pco[pk], pso[pk]) } else { (phi.cos(), phi.sin()) };
             let (hx, hy) = ((v[3 * i] - v[3 * j]) / 2.0, (v[3 * i + 1] - v[3 * j + 1]) / 2.0);
             let (mut gx, mut gti, mut gtj, mut gphi, mut gd) = (0.0, 0.0, 0.0, 0.0, 0.0);
-            let (ci, si) = cs[i];
-            let (cj, sj) = cs[j];
-            let (wi, hi, dai, bi) = sh[i];
-            let (wj, hj, daj, bj) = sh[j];
+            let (_, _, dai, bi) = sh(i);
+            let (_, _, daj, bj) = sh(j);
+            let (ki, kj) = (&cor[i], &cor[j]);
             for k in 0..4 {
                 // corner of i: r = h + o_i;  g = u.r - d
-                let (ox, oy, oxa, oya) = corner_wh(ci, si, k, wi, hi);
+                let (ox, oy, oxa, oya) = (ki[4 * k], ki[4 * k + 1], ki[4 * k + 2], ki[4 * k + 3]);
                 let (rx, ry) = (hx + ox, hy + oy);
                 let (fv, dg) = term(ux * rx + uy * ry - d + rr, p.lam[k], mu);
                 f += fv;
@@ -392,7 +434,7 @@ impl Prob {
                     if bi != usize::MAX { g[bi] += dg * (ux * oxa + uy * oya) * dai; }
                 }
                 // corner of j: r' = -h + o_j;  g = d - u.r'
-                let (ox, oy, oxa, oya) = corner_wh(cj, sj, k, wj, hj);
+                let (ox, oy, oxa, oya) = (kj[4 * k], kj[4 * k + 1], kj[4 * k + 2], kj[4 * k + 3]);
                 let (rx, ry) = (-hx + ox, -hy + oy);
                 let (fv, dg2) = term(d - (ux * rx + uy * ry) + rr, p.lam[4 + k], mu);
                 f += fv;
@@ -414,12 +456,13 @@ impl Prob {
             g[o + 2 * pk] += gphi;
             g[o + 2 * pk + 1] += gd;
         }
-        let af = anchor_flags();                   // anchored frozen squares: d/ds of their x / y (11-08)
-        for (i, &(ax, ay)) in af.iter().enumerate() { if ax != 0.0 { g[3 * n] += ax * g[3 * i]; } if ay != 0.0 { g[3 * n] += ay * g[3 * i + 1]; } }
+        {                                          // anchored frozen squares: d/ds of their x / y (11-08)
+            let an = ANCHOR.read().unwrap();
+            for (i, q) in an.iter().enumerate() { let (ax, ay) = (q.0, q.1); if ax != 0.0 { g[3 * n] += ax * g[3 * i]; } if ay != 0.0 { g[3 * n] += ay * g[3 * i + 1]; } }
+        }
         if self.fix_s { g[3 * n] = 0.0; }
-        let fz = frozen_mask(n);
         if !fz.is_empty() {
-            for i in 0..n { if fz[i] { g[3 * i] = 0.0; g[3 * i + 1] = 0.0; g[3 * i + 2] = 0.0; if sh[i].3 != usize::MAX { g[sh[i].3] = 0.0; } } }
+            for i in 0..n { if fz[i] { g[3 * i] = 0.0; g[3 * i + 1] = 0.0; g[3 * i + 2] = 0.0; if sh(i).3 != usize::MAX { g[sh(i).3] = 0.0; } } }
         }
         f
     }
@@ -1439,10 +1482,10 @@ fn lbfgs(f: &mut dyn FnMut(&[f64], &mut [f64]) -> f64, v: &mut [f64], maxit: usi
     let mut alpha = vec![0.0; m];
     let mut spare: Option<(Vec<f64>, Vec<f64>)> = None;
     let mut stall = 0;
-    let ginf = |g: &[f64]| g.iter().fold(0.0f64, |a, &b| a.max(b.abs()));
+    let ginf = |g: &[f64]| max_abs(g);
     for _ in 0..maxit {
         if ginf(&g) < gtol || stopped() { break; }
-        for k in 0..dim { d[k] = -g[k]; }
+        for (dq, &gq) in d.iter_mut().zip(&g) { *dq = -gq; }
         let h = ss.len();
         let mut gd;
         if fast_dot() {
@@ -1453,10 +1496,10 @@ fn lbfgs(f: &mut dyn FnMut(&[f64], &mut [f64]) -> f64, v: &mut [f64], maxit: usi
                 for k in (0..h).rev() {
                     let a = rho[k] * t;
                     alpha[k] = a;
-                    if k > 0 { t = upd_dot::<true>(&mut d, &ys[k], a, &ss[k - 1]); } else { for q in 0..dim { d[q] -= a * ys[k][q]; } }
+                    if k > 0 { t = upd_dot::<true>(&mut d, &ys[k], a, &ss[k - 1]); } else { for (dq, &yq) in d.iter_mut().zip(&ys[k]) { *dq -= a * yq; } }
                 }
                 let gam = dot(&ss[h - 1], &ys[h - 1]) / dot(&ys[h - 1], &ys[h - 1]);
-                for q in 0..dim { d[q] *= gam; }
+                for dq in d.iter_mut() { *dq *= gam; }
                 let mut t = dot(&ys[0], &d);
                 gd = 0.0;
                 for k in 0..h {
@@ -1499,13 +1542,14 @@ fn lbfgs(f: &mut dyn FnMut(&[f64], &mut [f64]) -> f64, v: &mut [f64], maxit: usi
         let mut step = if dmax > maxstep { maxstep / dmax } else { 1.0 };
         let mut ok = false;
         for _ in 0..50 {
-            for q in 0..dim { xn[q] = v[q] + step * d[q]; }
+            for ((xq, &vq), &dq) in xn.iter_mut().zip(v.iter()).zip(&d) { *xq = vq + step * dq; }
             let en = f(&xn, &mut gn);
             nev += 1;
             if en <= e + 1e-4 * step * gd {
                 // history pair in reused buffers (the evicted oldest pair becomes the next spare; bit-identical)
                 let (mut sv, mut yv) = spare.take().unwrap_or_else(|| (vec![0.0; dim], vec![0.0; dim]));
-                for q in 0..dim { sv[q] = xn[q] - v[q]; yv[q] = gn[q] - g[q]; }
+                for ((sq, &xq), &vq) in sv.iter_mut().zip(&xn).zip(v.iter()) { *sq = xq - vq; }
+                for ((yq, &gnq), &gq) in yv.iter_mut().zip(&gn).zip(&g) { *yq = gnq - gq; }
                 let sy = dot(&sv, &yv);
                 if sy > 1e-300 {
                     if ss.len() == m { spare = Some((ss.remove(0), ys.remove(0))); rho.remove(0); }
@@ -1559,47 +1603,82 @@ fn sincos_batch(xs: &[f64], so: &mut [f64], co: &mut [f64]) {
     for i in 0..n { if !(xs[i].abs() < 1e5) { let (s, c) = xs[i].sin_cos(); so[i] = s; co[i] = c; } }
 }
 
+/// max |x_i| (0 for an empty slice; NaN entries ignored, as f64::max does): 8 lanes of f64::max, then the lane max.
+/// max is exact and order-independent (and f64::max drops NaN at every step), so this equals the sequential fold
+/// bit for bit (perf 11-14, item 3; the fold stayed scalar).
+#[inline]
+fn max_abs(g: &[f64]) -> f64 {
+    let mut m = [0.0f64; 8];
+    let ch = g.chunks_exact(8);
+    let rem = ch.remainder();
+    for c in ch { for l in 0..8 { m[l] = m[l].max(c[l].abs()); } }
+    let mut t = m.iter().fold(0.0f64, |a, &b| a.max(b));
+    for &x in rem { t = t.max(x.abs()); }
+    t
+}
+
 #[inline]
 fn fast_dot() -> bool {
     static FAST: OnceLock<bool> = OnceLock::new();
     *FAST.get_or_init(|| std::env::var("FQ_FASTDOT").map(|v| v != "0").unwrap_or(true))
 }
 
+/// Accumulator lanes of the L-BFGS dot products.  Default 8 (the 10-13 fast dot, PACKER "Q3" / "Q9b").  Cargo feature
+/// `dot32` (perf 11-14, item 2b): 32 lanes, four independent vector chains instead of one (the 8-lane sum is
+/// latency-bound); a rounding-only change (different summation order), so not bit-identical to the default build.
+#[cfg(not(feature = "dot32"))]
+const LANES: usize = 8;
+#[cfg(feature = "dot32")]
+const LANES: usize = 32;
+
+/// The lane sums -> one value.  8 lanes: ((a0 + a4) + (a1 + a5)) + ((a2 + a6) + (a3 + a7)), as since 10-13; 32 lanes:
+/// first folded to 8 as (a_l + a_{l+8}) + (a_{l+16} + a_{l+24}).
+#[inline]
+fn lane_sum(acc: &[f64; LANES]) -> f64 {
+    let mut a8 = [0.0f64; 8];
+    if LANES == 8 { a8.copy_from_slice(&acc[..8]); } else { for l in 0..8 { a8[l] = (acc[l] + acc[l + 8]) + (acc[l + 16] + acc[l + 24]); } }
+    ((a8[0] + a8[4]) + (a8[1] + a8[5])) + ((a8[2] + a8[6]) + (a8[3] + a8[7]))
+}
+
 /// d <- d - c u (sub) or d <- d + u c, then the fast dot of w with the updated d, in one pass (bit-identical to the
-/// update loop followed by dot(w, d) in fast mode)
+/// update loop followed by dot(w, d) in fast mode).  Perf 11-14: fixed-size LANES-element chunks (no bounds checks; the
+/// update vectorises); with the default 8 lanes the same lanes in the same order as before, so bit-identical to the
+/// 10-13 version.
 #[inline]
 fn upd_dot<const SUB: bool>(d: &mut [f64], u: &[f64], c: f64, w: &[f64]) -> f64 {
     let n = d.len();
     let (u, w) = (&u[..n], &w[..n]);
-    let full = n / 8 * 8;
-    let mut acc = [0.0f64; 8];
-    let mut base = 0;
-    while base < full {
-        for l in 0..8 {
-            let q = base + l;
-            d[q] = if SUB { d[q] - c * u[q] } else { d[q] + u[q] * c };
-            acc[l] += w[q] * d[q];
+    let full = n / LANES * LANES;
+    let mut acc = [0.0f64; LANES];
+    {
+        let dh = &mut d[..full];
+        for ((dc, uc), wc) in dh.chunks_exact_mut(LANES).zip(u[..full].chunks_exact(LANES)).zip(w[..full].chunks_exact(LANES)) {
+            let dc: &mut [f64; LANES] = dc.try_into().unwrap();
+            let uc: &[f64; LANES] = uc.try_into().unwrap();
+            let wc: &[f64; LANES] = wc.try_into().unwrap();
+            let mut dv = *dc;
+            for l in 0..LANES { dv[l] = if SUB { dv[l] - c * uc[l] } else { dv[l] + uc[l] * c }; }
+            for l in 0..LANES { acc[l] += wc[l] * dv[l]; }
+            *dc = dv;
         }
-        base += 8;
     }
     for q in full..n { d[q] = if SUB { d[q] - c * u[q] } else { d[q] + u[q] * c }; }
-    let mut t = ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]));
+    let mut t = lane_sum(&acc);
     for q in full..n { t += w[q] * d[q]; }
     t
 }
 
 #[inline]
 fn dot(a: &[f64], b: &[f64]) -> f64 {
-    // 8 independent accumulators (vectorises; different rounding), default since 10-13 (PACKER "Q3", "Q9b"); FQ_FASTDOT=0 restores the sequential sum
-    static FAST: OnceLock<bool> = OnceLock::new();
-    if *FAST.get_or_init(|| std::env::var("FQ_FASTDOT").map(|v| v != "0").unwrap_or(true)) {
+    // LANES independent accumulators (vectorises; different rounding), default since 10-13 (PACKER "Q3", "Q9b"); FQ_FASTDOT=0 restores the sequential sum
+    if fast_dot() {
         let n = a.len().min(b.len());
         let (a, b) = (&a[..n], &b[..n]);
-        let mut acc = [0.0f64; 8];
-        let (ca, cb) = (a.chunks_exact(8), b.chunks_exact(8));
+        let mut acc = [0.0f64; LANES];
+        let (ca, cb) = (a.chunks_exact(LANES), b.chunks_exact(LANES));
         let (ra, rb) = (ca.remainder(), cb.remainder());
-        for (x, y) in ca.zip(cb) { for l in 0..8 { acc[l] += x[l] * y[l]; } }
-        let mut t = ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]));
+        for (x, y) in ca.zip(cb) { for l in 0..LANES { acc[l] += x[l] * y[l]; } }
+        let mut t = lane_sum(&acc);
         for (x, y) in ra.iter().zip(rb) { t += x * y; }
         return t;
     }
@@ -1748,6 +1827,11 @@ fn quench(s0: f64, x0: &[f64], o: &QOpt) -> (f64, Vec<f64>, usize, usize, f64, P
     let traj = TRAJ_ON.load(Ordering::Relaxed);
     let tq = Instant::now();
     let mut nstall = 0;
+    let dl = divlog_on();
+    let (slb, mut dmin, mut dfirst, phase) = if dl {
+        let mut g = DIVLOG.lock().unwrap(); g.phase += 1;
+        (area_bound(n), f64::INFINITY, [None::<usize>; 3], g.phase)
+    } else { (0.0, 0.0, [None; 3], 0) };
     while outer < o.max_outer && !stopped() {
         outer += 1;
         let mut v = p.pack(&x, s);
@@ -1762,6 +1846,18 @@ fn quench(s0: f64, x0: &[f64], o: &QOpt) -> (f64, Vec<f64>, usize, usize, f64, P
         p.unpack(&v);
         x.copy_from_slice(&v[..3 * n]);
         s = v[3 * n];
+        if dl {
+            let ratio = s / slb;
+            dmin = dmin.min(ratio);
+            let mut g = DIVLOG.lock().unwrap();
+            let el = g.t0.map_or(0.0, |t| t.elapsed().as_secs_f64());
+            for (m, &mg) in DIV_MARGINS.iter().enumerate() {
+                if ratio < 1.0 - mg {
+                    if dfirst[m].is_none() { dfirst[m] = Some(outer); }
+                    if g.first[m].is_none() { g.first[m] = Some((phase, outer, el)); }
+                }
+            }
+        }
         // pair list still valid?
         let mut dmax: f64 = 0.0;
         for i in 0..n {
@@ -1772,7 +1868,10 @@ fn quench(s0: f64, x0: &[f64], o: &QOpt) -> (f64, Vec<f64>, usize, usize, f64, P
             p.rebuild(&x, cut);
             xref = x.clone();
             if o.verbose { eprintln!("  rebuild: {} pairs", p.pairs.len()); }
-            if p.pairs.len() > PAIR_CAP * n { DIVERGED.store(true, Ordering::Relaxed); }
+            if p.pairs.len() > PAIR_CAP * n {
+                DIVERGED.store(true, Ordering::Relaxed);
+                if dl { let mut g = DIVLOG.lock().unwrap(); if g.div_t.is_none() { g.div_t = Some(g.t0.map_or(0.0, |t| t.elapsed().as_secs_f64())); } }
+            }
             if traj { TRAJ.lock().unwrap().push((outer, s, f64::NAN, p.mu, tq.elapsed().as_secs_f64())); }
             continue; // re-solve with the new list before judging violation
         }
@@ -1789,6 +1888,13 @@ fn quench(s0: f64, x0: &[f64], o: &QOpt) -> (f64, Vec<f64>, usize, usize, f64, P
         }
         if viol > 0.25 * prev_v && p.mu < o.mu_max { p.mu *= 10.0; }
         prev_v = viol;
+    }
+    if dl {
+        let mut g = DIVLOG.lock().unwrap();
+        let el = g.t0.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        let f = |q: Option<usize>| q.map_or("null".to_string(), |v| v.to_string());
+        g.phases.push(format!("{{\"phase\": {phase}, \"r\": {:.4}, \"s_lb\": {slb:.9}, \"s_end\": {s:.9}, \"min_ratio\": {dmin:.6}, \"first_below\": [{}, {}, {}], \"outer\": {outer}, \"t_end\": {el:.3}, \"sec\": {:.3}}}",
+                              rnd(), f(dfirst[0]), f(dfirst[1]), f(dfirst[2]), tq.elapsed().as_secs_f64()));
     }
     (s, x, nev, outer, viol, p)
 }
@@ -1881,6 +1987,7 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
         let dl: f64 = arg(&a, "--deadline", 0.0);
         *DEADLINE.write().unwrap() = if dl > 0.0 { Some(t0 + std::time::Duration::from_secs_f64(dl)) } else { None };
         DIVERGED.store(false, Ordering::Relaxed);
+        if divlog_on() { *DIVLOG.lock().unwrap() = DivLog { t0: Some(t0), phase: 0, first: [None; 3], div_t: None, phases: Vec::new() }; }
         TRAJ.lock().unwrap().clear();
         let want_traj = a.iter().any(|t| t == "--traj");
         set_rect(arg(&a, "--rect-dx", 0.0), arg(&a, "--rect-dy", 0.0));
@@ -2046,6 +2153,13 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
         let extra = format!(", \"slp_exit\": \"{}\", \"slp_amb\": {}, \"slp_amb_kept\": {}, \"slp_flip_lps\": {}, \"deadline\": {}, \"diverged\": {}{}", se.0, se.1, se.2, se.3, late(), DIVERGED.load(Ordering::Relaxed),
                             if want_traj { format!(", \"traj\": [{}]", tr.iter().map(|q| format!("[{},{:.12},{:.3e},{:.1e},{:.4}]", q.0, q.1, q.2, q.3, q.4)).collect::<Vec<_>>().join(",")) } else { String::new() });
         let json = json_finite(&(json[..json.len() - 1].to_string() + &extra + "}"));
+        if divlog_on() {
+            let g = DIVLOG.lock().unwrap();
+            let fb = |q: Option<(usize, usize, f64)>| q.map_or("null".to_string(), |(p, o, t)| format!("[{p}, {o}, {t:.3}]"));
+            eprintln!("divlog {{\"n\": {n}, \"s\": {sr:.12}, \"diverged\": {}, \"deadline\": {}, \"sec\": {:.3}, \"div_t\": {}, \"first_below\": [{}, {}, {}], \"margins\": [0, 0.01, 0.05], \"phases\": [{}]}}",
+                      DIVERGED.load(Ordering::Relaxed), late(), t0.elapsed().as_secs_f64(), g.div_t.map_or("null".to_string(), |t| format!("{t:.3}")),
+                      fb(g.first[0]), fb(g.first[1]), fb(g.first[2]), g.phases.join(", "));
+        }
         (json, sr, xq)
 }
 

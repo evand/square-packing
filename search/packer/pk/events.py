@@ -104,7 +104,12 @@ CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY, campaign TEXT, cond TEX
 CREATE INDEX IF NOT EXISTS queue_c ON queue(campaign, cond, id);
 CREATE TABLE IF NOT EXISTS gen_done(campaign TEXT, move TEXT, n INT, version TEXT, variant INT, unit INT,
   PRIMARY KEY(campaign, move, n, version, variant));
+CREATE INDEX IF NOT EXISTS unit_lease ON unit(status, lease_until);
+CREATE INDEX IF NOT EXISTS worker_seen ON worker(status, last_seen);
 """
+# 11-14: unit_lease / worker_seen serve expire() inside every claim's first write transaction (full scans of ~400k unit
+# and ~127k worker rows: ~60 + ~16 ms of write lock per claim, measured on a copy).  The first connect() after this
+# change creates them (~0.45 s on that copy, under the write lock).
 DEFAULT = dict(weight={'default': 1.0}, moves={}, policies=['rule', 'uniform'], frozen=[], window=2.0e-3, pool=8, dedupe=6, shape=0,
                exclude=['G', 'D', 'S'], unit_cpu=30.0, recent_h=2.0, fq_timeout=300, stop=None, parents=None,
                batch=64, draws=8, batch_per_n=8, batch_age=300.0, batch_gap=10.0, admit_window=None)
@@ -603,8 +608,9 @@ def _source_option(db, cfg, now, sp=None):
     one refresh at a time), else a build of the first (move, n, variant) not built at the generator's current version
     for that n (hook `version(ctx)`, ctx = {'n': n, 'side': the campaign's known side at n or None}: a generator whose
     output at n depends on n-specific inputs returns a per-n key, so an input change rebuilds only the n it affects, and
-    None when it has nothing worth building at n; it is called for every target n on every claim, so it must be cheap;
-    `variants` per version; static generators: once) at an eligible target n -> option or None"""
+    None when it has nothing worth building at n; it is called for every target n on every claim, so it must be cheap:
+    ctx['memo'] is one dict per claim, shared by those calls, where the hook may cache inputs that do not change within
+    a claim (11-14); `variants` per version; static generators: once) at an eligible target n -> option or None"""
     from . import stages as S
     name = cfg['name']
     srcs = [(m, v) for m, v in cfg['moves'].items() if v['source']]
@@ -627,10 +633,11 @@ def _source_option(db, cfg, now, sp=None):
                 return dict(kind='refresh', move=m, n=None, cond=_src_cond(v))
         done = {(n, v, k) for n, v, k in db.execute('SELECT n, version, variant FROM gen_done WHERE campaign=? AND move=?',
                                                     (name, m))}
+        memo = {}                                         # per claim: version() hooks cache their inputs here
         for n in cfg['ns']:
             if not eligible(n, side):
                 continue
-            ver = f.version(dict(n=n, side=side.get(n))) if hasattr(f, 'version') else 'static'
+            ver = f.version(dict(n=n, side=side.get(n), memo=memo)) if hasattr(f, 'version') else 'static'
             if ver is None:                               # the generator has nothing to build at n
                 continue
             ver = str(ver)
