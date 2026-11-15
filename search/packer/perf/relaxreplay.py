@@ -199,7 +199,7 @@ def check_cmd(a):
     B, A = load(a.out, a.base), load(a.out, a.arm)
     ids = sorted(set(B) & set(A))
     same = 0; same_out = 0; stat_ch = []; ds = []; dmax_c = 0.0; basin = []; ratios = []
-    iters_ch = 0
+    iters_ch = 0; ndiv = 0
     for i in ids:
         b, x = B[i][0], A[i][0]
         sb, sx = norm(b['stats']), norm(x['stats'])
@@ -211,13 +211,15 @@ def check_cmd(a):
             iters_ch += 1
         if status(sb) != status(sx):
             stat_ch.append((i, status(sb), status(sx)))
-        if 's' in sb and 's' in sx and sb['s'] is not None and sx['s'] is not None:
+        if sb.get('diverged') or sx.get('diverged'):          # a diverged relax returns a blown-up repaired state:
+            ndiv += 1                                         # its side is not a result; counted, not in ds
+        elif 's' in sb and 's' in sx and sb['s'] is not None and sx['s'] is not None:
             d = sx['s'] - sb['s']
             ds.append(d)
             if abs(d) > a.basin:
                 basin.append((i, sb['s'], sx['s']))
         pb, px = os.path.join(a.out, a.base, f'{i}.txt'), os.path.join(a.out, a.arm, f'{i}.txt')
-        if not out_same and os.path.exists(pb) and os.path.exists(px):
+        if not out_same and not (sb.get('diverged') or sx.get('diverged')) and os.path.exists(pb) and os.path.exists(px):
             (s1, c1), (s2, c2) = coords(pb), coords(px)
             if len(c1) == len(c2):
                 dmax_c = max(dmax_c, max(max(abs(u[0] - v[0]), abs(u[1] - v[1]), min(abs(u[2] - v[2]), 90 - abs(u[2] - v[2]))) for u, v in zip(c1, c2)))   # angles mod 90
@@ -229,13 +231,14 @@ def check_cmd(a):
     print(f'  bit-identical (output file + stats except {TIMING}): {same} / {n}; output file identical {same_out} / {n}')
     print(f'  iteration counts (evals, outer, slp_it) changed: {iters_ch}')
     print(f'  status changes: {len(stat_ch)} {stat_ch[:10]}')
+    print(f'  calls diverged in either arm (left out of the side statistics): {ndiv}')
     if ds:
         ad = [abs(d) for d in ds]
         big = [d for d in ds if abs(d) > a.tol]
         print(f'  max |ds| {max(ad):.3e}; |ds| > {a.tol:g}: {len(big)} / {len(ds)} ({100 * len(big) / len(ds):.1f} %); '
               f'max |dcoord| {dmax_c:.3e}')
         if big:
-            print(f'  ds over all calls: mean {sum(ds) / len(ds):+.3e}, sd {math.sqrt(sum(d * d for d in ds) / len(ds)):.3e}; '
+            print(f'  ds over the non-diverged calls: mean {sum(ds) / len(ds):+.3e}, sd {math.sqrt(sum(d * d for d in ds) / len(ds)):.3e}; '
                   f'positive {sum(d > 0 for d in big)}, negative {sum(d < 0 for d in big)} (beyond tol)')
             qs = sorted(ad)
             print('  |ds| quantiles 50/90/99/max: ' + ' '.join(f'{qs[min(len(qs) - 1, int(q * len(qs)))]:.2e}' for q in (.5, .9, .99)) + f' {qs[-1]:.2e}')
