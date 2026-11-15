@@ -136,6 +136,71 @@ events:
     print('dn / sources ok')
 
 
+def test_source_win():
+    """11-14: a shared source build below the campaign best at n is a win (run_unit's rule) and its unit row records the
+    step as gain; a build above the best is no win; no condition's own score changes (the cond is SOURCE)"""
+    from pk import stages as S, store as ST, families as F
+    from pk.packing import Packing
+    d = tempfile.mkdtemp(); p = os.path.join(d, 'tsw.yaml')
+    open(p, 'w').write("""goal: tsw
+budget_cpu_h: 1
+predictions: [test]
+events:
+  ns: [8]
+  moves:
+    src: {chain: 'gen.testsrc | relax.round.05c.p5', source: true}
+  policies: [rule, uniform]
+  window: 1.0
+""")
+    if 'gen.testsrc' not in S.STAGES:
+        @S.stage('gen.testsrc', 'gen')
+        def _g(st, rng, ctx):
+            raise RuntimeError('not run here')
+        _g.version = lambda ctx=None: 'v1'
+        _g.variants = 2
+    cfg = E.load(p)
+    old = E.DB, S.run_chain, ST.Store, F.fill, E.kgrid
+    E.kgrid = lambda n: 4                                         # room below the grid side for a toy packing
+    E.DB = os.path.join(d, 'ev.sqlite')
+    db = E.connect()
+    t = time.time()
+    for c, s in (('rule', 3.02), ('uniform', 3.01)):              # campaign best at 8 = 3.01 (min over conditions)
+        db.execute('INSERT INTO nbest VALUES (?,?,?,?,?,?)', ('tsw', c, 8, s, s, t))
+    # a feasible 8-square packing at side 3 (2 rows of 3 + 2), drawn at the side the test needs
+    sq = np.array([[0.5 + i, 0.5 + j, 0.0] for j in range(3) for i in range(3)][:8], float)
+
+    class FakeStore:
+        k = 100
+        def add(self, P, src, status='raw', parent=None):
+            FakeStore.k += 1; return FakeStore.k, True
+        def close(self):
+            pass
+    try:
+        ST.Store = FakeStore
+        F.fill = lambda rows, n, path=None: {r[0]: 'V' for r in rows}
+        for side, want_win in ((3.0, 1), (3.05, 0)):
+            S.run_chain = lambda chain, ctx, seed, _s=side: (S.State(Packing(_s, sq.copy())), [dict(stage='gen.testsrc', info={})])
+            u = dict(id=1, campaign='tsw', cond=E.SOURCE, pid=None, n=8, n0=8, move='src', seed=1, kind='build', cfg=cfg,
+                     version='v', variant=0)
+            db.execute("INSERT OR REPLACE INTO unit(id, campaign, cond, n, move, status) VALUES (1, 'tsw', ?, 8, 'src', 'running')", (E.SOURCE,))
+            res = E.run_source(u)
+            assert res['apps'][0]['win'] == want_win, (side, res['apps'])
+            assert ('step' in res['info']) == bool(want_win)
+            g = E.record(db, u, res, 1.0, 1.0)
+            w, ug = db.execute('SELECT wins, gain FROM unit WHERE id=1').fetchone()
+            assert w == want_win, w
+            if want_win:
+                assert abs(ug - 0.01 / math.sqrt(8)) < 1e-12 and abs(res['info']['step'] - 0.01) < 1e-12, (ug, res['info'])
+                assert db.execute("SELECT s FROM nbest WHERE campaign='tsw' AND cond='rule' AND n=8").fetchone()[0] == 3.0
+            else:
+                assert ug == 0.0
+        # the per-condition gain column is unchanged: no unit of a condition gained
+        assert db.execute("SELECT COUNT(*) FROM unit WHERE cond IN ('rule', 'uniform')").fetchone()[0] == 0
+    finally:
+        E.DB, S.run_chain, ST.Store, F.fill, E.kgrid = old
+    print('source win ok')
+
+
 def test_open_space_and_chosen_params():
     sp = E.open_space("relax.round(r0=('log', 0.02, 0.3), steps=6)")
     assert sp == {'relax.round': {'r0': ('log', 0.02, 0.3)}}, sp          # fixed values and scalar defaults are not open
@@ -258,3 +323,4 @@ if __name__ == '__main__':
     test_eligible()
     test_options_claim_record()
     test_dn_and_sources()
+    test_source_win()

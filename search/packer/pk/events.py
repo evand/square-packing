@@ -1015,7 +1015,8 @@ def run_source(u):
     cs = mv['conds'] or cfg['policies']
     db = connect(); r = db.execute(f"SELECT MIN(s) FROM nbest WHERE campaign=? AND n=? AND cond IN ({','.join('?' * len(cs))})",
                                    (u['campaign'], n, *cs)).fetchone(); db.close()
-    lim = (r[0] if r and r[0] is not None else float(kgrid(n))) + cfg['window'] * math.sqrt(n)
+    bn = r[0] if r and r[0] is not None else float(kgrid(n))      # the campaign's best at n (over the source's conditions)
+    lim = bn + cfg['window'] * math.sqrt(n)
     t = cpu(); children = []
     try:
         st, lg = S.run_chain(mv['chain'], dict(n=n, fq_timeout=cfg['fq_timeout']), u['seed'])
@@ -1033,8 +1034,12 @@ def run_source(u):
         fam = F.fill([(cid, s1, p.sq.astype('<f8').tobytes(), None)], n, path=store_path()).get(cid)
         if fam not in cfg['exclude']:
             children.append((cid, n, s1, fam))
-    return dict(status='done', apps=[dict(s=s1, cpu=round(cpu() - t, 2), win=0)], children=children,
-                info=dict(version=u.get('version'), variant=u.get('variant'),
+    # 11-14: a source build that is a new best of the campaign at n is a win, by run_unit's rule (below the best, WIN_RTOL);
+    # it was always recorded as 0 (0 wins in all ~240k source units to 11-14), so per-move tables read every source as 0.
+    # `step` (side) lets reports apply pk.thresholds.WIN_SIDE.  The gain stays out of every condition's score (record)
+    win = int(below(s1, bn))
+    return dict(status='done', apps=[dict(s=s1, cpu=round(cpu() - t, 2), win=win)], children=children,
+                info=dict(version=u.get('version'), variant=u.get('variant'), **({'step': bn - s1} if win else {}),
                           **{k: r['info'][k] for r in lg for k in ('parent', 'donors') if (r.get('info') or {}).get(k) is not None}))
 
 
@@ -1057,6 +1062,13 @@ def record(db, u, res, cpu_s, wall, now=None):
         gain = 0.0
         conds = (mv['conds'] or cfg['policies']) if u['pid'] is None else [cond]   # source outputs: its conditions; gain:
         #                                               nobody's (cond SOURCE), or its one condition's (conds: [c])
+        shared = u['pid'] is None and cond not in conds   # 11-14: a shared source's unit row records its own gain (the
+        if shared:                                         # step below the campaign best over its conditions), still in
+            for cid, n, s, fam in res.get('children', []): # no condition's score (its cond is SOURCE)
+                r = db.execute(f"SELECT MIN(s) FROM nbest WHERE campaign=? AND n=? AND cond IN ({','.join('?' * len(conds))})",
+                               (name, n, *conds)).fetchone()
+                if r and r[0] is not None and below(s, r[0]):
+                    gain += (r[0] - s) / math.sqrt(n)
         for c in conds:
             for cid, n, s, fam in res.get('children', []):
                 if c not in cfg['frozen']:
