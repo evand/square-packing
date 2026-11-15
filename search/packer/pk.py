@@ -125,7 +125,8 @@ def main():
     p = sp.add_parser('yield', help='lineage yield: which generators / sources feed records and near-records (pk/yieldrep.py)')
     p.add_argument('--cap', type=int, default=50); p.add_argument('--json'); p.add_argument('--top', type=int, default=25)
     p = sp.add_parser('converge', help='cheap re-quench of near-record, non-45-degree packings not yet converged (pk/converge.py)')
-    p.add_argument('--ns', default='2-1000'); p.add_argument('--tol', type=float, default=0.01); p.add_argument('--cap', type=int, default=50)
+    p.add_argument('--ns', default='2-1000'); p.add_argument('--tol', type=float, help='default converge.TOL')
+    p.add_argument('--cap', type=int, default=50)
     p.add_argument('--serial', action='store_true', help='in this process (a pool unit), not as pool units')
     p.add_argument('--dry-run', action='store_true')
     p.add_argument('--since', help='only packings added at or after this ISO time')
@@ -256,7 +257,7 @@ def main():
             print(f'tagged {len(a.mark)} packings {converge.TAG}')
             return
         lo, hi = (int(x) for x in a.ns.split('-'))
-        converge.run(st, lo, hi, a.tol, a.cap, not a.serial, a.dry_run, since=a.since, ids=a.ids)
+        converge.run(st, lo, hi, converge.TOL if a.tol is None else a.tol, a.cap, not a.serial, a.dry_run, since=a.since, ids=a.ids)
         return
     if a.cmd == 'prune':
         from pk import policy, prune
