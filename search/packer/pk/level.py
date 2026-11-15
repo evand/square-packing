@@ -219,7 +219,7 @@ def apply(p0, n, plan, cfg, seed=0, log_step=None):
             s_out = float(out.s)
             if not feasible(out, n):
                 why = 'infeasible'
-            elif not line_free(out, n):
+            elif cfg['keep'].get('lines', True) and not line_free(out, n):
                 why = 'rejected'
         kept = why is None and s_out < s_before - float(cfg['keep']['step'])
         if kept:
@@ -508,27 +508,40 @@ def report(dirs=None, since=None, version=None, thr=1e-6, out=print):
         out(f'\n## {title}\n' + HDR)
         for k in sorted(G, key=str):
             out(_line(str(k), _stats(G[k], thr)))
-    # inclusion effect (inverse-propensity weighted): mean unit gain with c minus without c
-    out(f'\n## inclusion effect on the unit result (IPW; mean side gain per unit, e-6; counted share)')
-    out(f"{'component':14s} {'units in/out':>12s} {'mean gain in':>12s} {'out':>9s} {'effect':>9s} {'>1e-6 in':>9s} {'out':>6s}")
+    # inclusion effect (inverse-propensity weighted, Hajek): unit outcome with c minus without c, 90 % bootstrap over units
+    out(f'\n## inclusion effect on the unit result (IPW over units with 0 < p < 1; 90 % bootstrap over units, 400 draws)')
+    out(f"{'component':12s} {'in/out':>9s} {'mean gain e-6 (in - out)':>34s} {'share > thr (in - out)':>30s} {'below best > thr (in - out)':>30s}")
     comps = sorted({c for d in D.values() for c in ((d.get('prm') or {}).get('incl') or {})})
-    for c in comps:
-        a = b = wa = wb = ca = cb = 0.0; na = nb = 0
-        for d in D.values():
-            prm = d.get('prm') or {}
+    units = [d for d in D.values() if d.get('s') is not None]
+    rng = np.random.default_rng(0)
+
+    def eff(c, idx):
+        acc = np.zeros((2, 4))
+        for i in idx:
+            d = units[i]; prm = d.get('prm') or {}
             p = (prm.get('p') or {}).get(c)
-            if d.get('s') is None or p is None or p <= 0 or p >= 1:
+            if p is None or p <= 0 or p >= 1:
                 continue
-            g = max(0.0, d['s_par'] - d['s'])
-            if prm['incl'].get(c):
-                a += g / p; wa += 1 / p; ca += (g > thr) / p; na += 1
-            else:
-                b += g / (1 - p); wb += 1 / (1 - p); cb += (g > thr) / (1 - p); nb += 1
-        if na and nb:
-            out(f'{c:14s} {na:5d}/{nb:<6d} {a / wa * 1e6:12.3f} {b / wb * 1e6:9.3f} {(a / wa - b / wb) * 1e6:9.3f}'
-                f' {ca / wa:9.1%} {cb / wb:6.1%}')
-        else:
-            out(f'{c:14s} {na:5d}/{nb:<6d}   (always or never included: no contrast)')
+            g = max(0.0, d['s_par'] - d['s']); gb = max(0.0, min(d['s_par'], d.get('s_best', d['s_par'])) - d['s'])
+            j, w = (0, 1 / p) if prm['incl'].get(c) else (1, 1 / (1 - p))
+            acc[j] += w * np.array([1.0, g, g > thr, gb > thr])
+        if acc[0, 0] == 0 or acc[1, 0] == 0:
+            return None
+        return acc[0, 1:] / acc[0, 0] - acc[1, 1:] / acc[1, 0]
+
+    for c in comps:
+        na = sum(1 for d in units if (d.get('prm') or {}).get('incl', {}).get(c) and 0 < (d['prm'].get('p') or {}).get(c, 1) < 1)
+        nb = sum(1 for d in units if not (d.get('prm') or {}).get('incl', {}).get(c) and 0 < (d.get('prm') or {}).get('p', {}).get(c, 1) < 1)
+        e0 = eff(c, range(len(units)))
+        if e0 is None:
+            out(f'{c:12s} {na:4d}/{nb:<4d}   (always or never included: no contrast)')
+            continue
+        B = [eff(c, rng.integers(0, len(units), len(units))) for _ in range(400)]
+        B = np.array([b for b in B if b is not None])
+        lo, hi = np.quantile(B, 0.05, axis=0), np.quantile(B, 0.95, axis=0)
+        sc = (1e6, 1, 1)
+        cells = [f'{e0[k] * sc[k]:+9.3g} [{lo[k] * sc[k]:+.3g}, {hi[k] * sc[k]:+.3g}]' for k in range(3)]
+        out(f'{c:12s} {na:4d}/{nb:<4d} {cells[0]:>34s} {cells[1]:>30s} {cells[2]:>30s}')
     return U, D
 
 

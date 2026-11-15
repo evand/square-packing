@@ -19,6 +19,7 @@ select:                     # which rows the react rule hands to units
 keep:
   step: 1.0e-12             # a step's output replaces the current packing if lower by more than this (FLOAT_SIDE)
   store: 1.0e-9             # the unit's result is stored if below the start by more than this (STORE_STEP)
+  lines: true               # also reject outputs layout.full_lines flags (converge's check; false positives on near-axis chains)
 fq_timeout: 600             # s per step (fq stops itself and returns its best)
 batch: 4                    # rows per pool unit (react rule)
 
