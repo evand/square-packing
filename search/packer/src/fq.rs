@@ -1430,7 +1430,7 @@ fn lbfgs(f: &mut dyn FnMut(&[f64], &mut [f64]) -> f64, v: &mut [f64], maxit: usi
     let ginf = |g: &[f64]| g.iter().fold(0.0f64, |a, &b| a.max(b.abs()));
     for _ in 0..maxit {
         if ginf(&g) < gtol || stopped() { break; }
-        for k in 0..dim { d[k] = -g[k]; }
+        for (dq, &gq) in d.iter_mut().zip(&g) { *dq = -gq; }
         let h = ss.len();
         let mut gd;
         if fast_dot() {
@@ -1441,10 +1441,10 @@ fn lbfgs(f: &mut dyn FnMut(&[f64], &mut [f64]) -> f64, v: &mut [f64], maxit: usi
                 for k in (0..h).rev() {
                     let a = rho[k] * t;
                     alpha[k] = a;
-                    if k > 0 { t = upd_dot::<true>(&mut d, &ys[k], a, &ss[k - 1]); } else { for q in 0..dim { d[q] -= a * ys[k][q]; } }
+                    if k > 0 { t = upd_dot::<true>(&mut d, &ys[k], a, &ss[k - 1]); } else { for (dq, &yq) in d.iter_mut().zip(&ys[k]) { *dq -= a * yq; } }
                 }
                 let gam = dot(&ss[h - 1], &ys[h - 1]) / dot(&ys[h - 1], &ys[h - 1]);
-                for q in 0..dim { d[q] *= gam; }
+                for dq in d.iter_mut() { *dq *= gam; }
                 let mut t = dot(&ys[0], &d);
                 gd = 0.0;
                 for k in 0..h {
@@ -1487,13 +1487,14 @@ fn lbfgs(f: &mut dyn FnMut(&[f64], &mut [f64]) -> f64, v: &mut [f64], maxit: usi
         let mut step = if dmax > maxstep { maxstep / dmax } else { 1.0 };
         let mut ok = false;
         for _ in 0..50 {
-            for q in 0..dim { xn[q] = v[q] + step * d[q]; }
+            for ((xq, &vq), &dq) in xn.iter_mut().zip(v.iter()).zip(&d) { *xq = vq + step * dq; }
             let en = f(&xn, &mut gn);
             nev += 1;
             if en <= e + 1e-4 * step * gd {
                 // history pair in reused buffers (the evicted oldest pair becomes the next spare; bit-identical)
                 let (mut sv, mut yv) = spare.take().unwrap_or_else(|| (vec![0.0; dim], vec![0.0; dim]));
-                for q in 0..dim { sv[q] = xn[q] - v[q]; yv[q] = gn[q] - g[q]; }
+                for ((sq, &xq), &vq) in sv.iter_mut().zip(&xn).zip(v.iter()) { *sq = xq - vq; }
+                for ((yq, &gnq), &gq) in yv.iter_mut().zip(&gn).zip(&g) { *yq = gnq - gq; }
                 let sy = dot(&sv, &yv);
                 if sy > 1e-300 {
                     if ss.len() == m { spare = Some((ss.remove(0), ys.remove(0))); rho.remove(0); }
@@ -1554,21 +1555,25 @@ fn fast_dot() -> bool {
 }
 
 /// d <- d - c u (sub) or d <- d + u c, then the fast dot of w with the updated d, in one pass (bit-identical to the
-/// update loop followed by dot(w, d) in fast mode)
+/// update loop followed by dot(w, d) in fast mode).  Perf 11-14: fixed-size 8-element chunks (no bounds checks; the
+/// update vectorises), the same lanes in the same order as before, so bit-identical to the 10-13 version.
 #[inline]
 fn upd_dot<const SUB: bool>(d: &mut [f64], u: &[f64], c: f64, w: &[f64]) -> f64 {
     let n = d.len();
     let (u, w) = (&u[..n], &w[..n]);
     let full = n / 8 * 8;
     let mut acc = [0.0f64; 8];
-    let mut base = 0;
-    while base < full {
-        for l in 0..8 {
-            let q = base + l;
-            d[q] = if SUB { d[q] - c * u[q] } else { d[q] + u[q] * c };
-            acc[l] += w[q] * d[q];
+    {
+        let dh = &mut d[..full];
+        for ((dc, uc), wc) in dh.chunks_exact_mut(8).zip(u[..full].chunks_exact(8)).zip(w[..full].chunks_exact(8)) {
+            let dc: &mut [f64; 8] = dc.try_into().unwrap();
+            let uc: &[f64; 8] = uc.try_into().unwrap();
+            let wc: &[f64; 8] = wc.try_into().unwrap();
+            let mut dv = *dc;
+            for l in 0..8 { dv[l] = if SUB { dv[l] - c * uc[l] } else { dv[l] + uc[l] * c }; }
+            for l in 0..8 { acc[l] += wc[l] * dv[l]; }
+            *dc = dv;
         }
-        base += 8;
     }
     for q in full..n { d[q] = if SUB { d[q] - c * u[q] } else { d[q] + u[q] * c }; }
     let mut t = ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]));
