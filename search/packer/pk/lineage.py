@@ -28,7 +28,7 @@ from .store import is_public
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FEAS = "status!='infeasible' AND (pen IS NULL OR pen<=1e-9)"
 PREF = re.compile(r'(?:^|_)p(\d+)_')
-SHRINK = ('polish', 'converge', 'descend', 'slp2', 'requench', 'exact')     # mechanism words for shrink-only steps
+SHRINK = ('polish', 'converge', 'descend', 'slp2', 'requench', 'exact', 'level')     # mechanism words for shrink-only steps
 
 
 OURS = re.compile(r'^ours$|\(evand\)|^evand$|^Evan Daniel', re.I)

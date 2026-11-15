@@ -258,6 +258,10 @@ def _quench(st, rng, ctx, opt):
         return st, dict(failed='diverged', sec=d.get('sec'))
     ok = (d.get('min_gap') is None or d['min_gap'] >= 0) and (d.get('min_wall') is None or d['min_wall'] >= 0)
     info = {k: d.get(k) for k in ('s', 'viol', 's_alm', 'frozen_dmax', 'deadline') if d.get(k) is not None}
+    # 11-14: why fq's SLP phase ended and the stall's ambiguous pairs (fq JSON slp_*; absent from older binaries),
+    # SLP iterations, flips, contact fingerprint of the final load network
+    info.update({k: d.get(k) for k in ('slp_exit', 'slp_amb', 'slp_amb_kept', 'slp_flip_lps', 'slp_it', 'flips', 'fp',
+                                       'ncontacts') if d.get(k) is not None})
     if d.get('round'): info['viol_hard'] = d['round'].get('viol_hard')
     if not ok:
         return st, dict(info, failed='infeasible')
@@ -290,6 +294,20 @@ def relax_round(st, rng, ctx, r0, steps, compress, press, kick, pit, loosen, pre
 
 
 relax_round.deterministic = lambda P: not P.get('kick')
+
+
+@stage('relax.settle', 'relax', flip_top=8, pit=300, stag_w=15, stag_tol=2e-9, finish=False)
+def relax_settle(st, rng, ctx, flip_top, pit, stag_w, stag_tol, finish):
+    """SLP descent only, no ALM (11-14; at the defaults the same fq flags' values as relax.polish): flip_top ambiguous
+    pairs tried at a stall, pit iterations at most, stagnation stop after stag_w iterations gaining < stag_tol,
+    optional Newton finish.  The info dict carries fq's slp_exit (cap / stag / stall / rmin / lp_fail / flip_cap /
+    finish), the stall's ambiguous pair counts and the contact fingerprint"""
+    from .engine import POLISH
+    opt = POLISH.but(flip_top=int(flip_top), pit=int(pit), stag_w=int(stag_w), stag_tol=float(stag_tol), finish=bool(finish))
+    return _quench(st, rng, ctx, opt)
+
+
+relax_settle.deterministic = True
 
 
 # ================================================================== perturb (every pk.moves move)

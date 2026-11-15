@@ -1015,6 +1015,9 @@ fn snap(p: &mut Prob, x: &[f64], choice: &mut [Option<usize>], cc_tol: f64) -> V
 
 // ---------------------------------------------------------------- Newton finish (10-08)
 static FIN_LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+// 11-14 (level-1114): why the last SLP phase ended and the ambiguous pairs at its last stall (reported, never read back)
+//   (exit, ambiguous pairs at the last stall after the dual filter, kept for the flip search (flip_top cut), flip LPs tried there)
+static SLP_EXIT: std::sync::Mutex<(&'static str, usize, usize, usize)> = std::sync::Mutex::new(("none", 0, 0, 0));
 
 /// Minimum-norm least-squares step for the rows (g, nz): solves [I J^T; J -dI][w; y] = [b1; b2] with QDLDL (sparse,
 /// quasi-definite).  Returns (w over all nv columns, y).
@@ -1260,10 +1263,12 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
     let (mut fin_prev, mut fin_tried): (u64, std::collections::HashSet<u64>) = (0, std::collections::HashSet::new());
     let mut hq: Vec<(usize, usize, f64)> = Vec::new();
     let mut hist: Vec<f64> = Vec::new();
+    let mut why: &'static str = "cap";
+    let (mut st_amb, mut st_kept, mut st_tried) = (0usize, 0usize, 0usize);
     while it < o.maxit {
         it += 1;
         hist.push(s);
-        if o.stag_w > 0 && hist.len() > o.stag_w && hist[hist.len() - 1 - o.stag_w] - s < o.stag_tol { break; }
+        if o.stag_w > 0 && hist.len() > o.stag_w && hist[hist.len() - 1 - o.stag_w] - s < o.stag_tol { why = "stag"; break; }
         let mut dmax: f64 = 0.0;
         for i in 0..n { dmax = dmax.max((x[3 * i] - xref[3 * i]).hypot(x[3 * i + 1] - xref[3 * i + 1])); }
         if dmax > 0.04 {
@@ -1276,7 +1281,7 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
             xref = x.clone();
         }
         LP_IT.store(it, Ordering::Relaxed); LP_TAG.store(0, Ordering::Relaxed);
-        let Some((pred, w, mut cons, m0, zd, tau0)) = try_lp(p, &x, s, &mut choice, r, &hq) else { r /= 4.0; if r < o.rmin { break; } continue; };
+        let Some((pred, w, mut cons, m0, zd, tau0)) = try_lp(p, &x, s, &mut choice, r, &hq) else { r /= 4.0; if r < o.rmin { why = "lp_fail"; break; } continue; };
         let small = pred < 1e-14 * s.max(1.0) || r < o.rmin;
         if small {
             // branch search: flip one ambiguous pair at a time, keep the best predicted decrease
@@ -1290,7 +1295,10 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
             let zmax = wt.iter().cloned().fold(0.0, f64::max);
             let mut amb: Vec<(usize, Vec<usize>)> = amb.into_iter().filter(|(pk, _)| wt[*pk] > 1e-6 * zmax).collect();
             amb.sort_by(|a, b| wt[b.0].partial_cmp(&wt[a.0]).unwrap());
+            st_amb = amb.len();
             amb.truncate(o.flip_top);
+            st_kept = amb.len();
+            let lps0 = FLIP_LPS.load(Ordering::Relaxed);
             let mut best: Option<(f64, usize, usize)> = None;
             for (pk, cand) in &amb {
                 if best.is_some() { break; }
@@ -1307,6 +1315,7 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
                     if best.is_some() { break; }
                 }
             }
+            st_tried = FLIP_LPS.load(Ordering::Relaxed).wrapping_sub(lps0);
             if o.verbose { eprintln!("  stall at it {it}: R {r:.1e} pred {pred:.1e}, {} ambiguous pairs, best flip {:?}", amb.len(), best.map(|b| b.0)); }
             if std::env::var("FQ_FLIPDBG").is_ok() {
                 let rank = best.map_or(-1, |b| amb.iter().position(|q| q.0 == b.1).map_or(-2, |i| i as i64));
@@ -1314,7 +1323,8 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
             }
             match best {
                 Some((_, pk, c)) if stalls < 50 => { choice[pk] = Some(c); flips += 1; stalls += 1; r = rt; continue; }
-                _ => break,
+                Some(_) => { why = "flip_cap"; break; }
+                None => { why = if r < o.rmin { "rmin" } else { "stall" }; break; }
             }
         }
         let v0 = p.pack(&x, s);
@@ -1388,6 +1398,7 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
                             FIN_LOG.lock().unwrap().push(format!("ok it {it} gn {gn} ds {:.2e}", s2 - s));
                             x = x2; s = s2;
                             trace.push((it, tp.elapsed().as_secs_f64(), s, flips, 0.0, 0.0, specs.len(), 999));
+                            why = "finish";
                             break;
                         }
                         Err(e) => FIN_LOG.lock().unwrap().push(format!("fail it {it}: {e}")),
@@ -1400,6 +1411,7 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
             r /= o.tr_shrink;
         }
     }
+    *SLP_EXIT.lock().unwrap() = (why, st_amb, st_kept, st_tried);
     // leave separators consistent with x for the caller
     snap(p, &x, &mut choice, o.cc_tol);
     // final force network: one LP at small R at the final point
@@ -2012,6 +2024,7 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
         let mut flips = 0;
         let mut trace: Vec<(usize, f64, f64, usize, f64, f64, usize, usize)> = Vec::new();
         let mut load: Vec<(u32, u32, u8, u8)> = Vec::new();
+        *SLP_EXIT.lock().unwrap() = (if a.iter().any(|t| t == "--no-polish") { "none" } else if stopped() { "skipped" } else { "none" }, 0, 0, 0);
         if !a.iter().any(|t| t == "--no-polish") && !stopped() {
             let po = POpt { sqp: a.iter().any(|t| t == "--sqp"), rmax: arg(&a, "--rmax", 4e-3), r0: arg(&a, "--r0", 1e-3), rmin: arg(&a, "--rmin", 1e-10), maxit: arg(&a, "--pit", 300), cc_tol: arg(&a, "--cc-tol", 1e-7), flip_top: arg(&a, "--flip-top", 8), ident: a.iter().any(|t| t == "--ident"), stag_w: arg(&a, "--stag-w", 15), stag_tol: arg(&a, "--stag-tol", 2e-9), finish: a.iter().any(|t| t == "--finish"), tr_grow: arg(&a, "--tr-grow", 0.5), tr_shrink: arg(&a, "--tr-shrink", 4.0), verbose: o.verbose };
             let (s2, x2, it, rr, fl) = polish(&mut prob, sq, &xq, &po, &mut trace, &mut load);
@@ -2029,7 +2042,8 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
         let json = format!("{{\"s\": {:.15}, \"s_alm\": {:.15}, \"viol\": {:.2e}, \"evals\": {}, \"outer\": {}, \"slp_it\": {}, \"slp_r\": {:.1e}, \"flips\": {}, \"min_gap\": {:.2e}, \"min_wall\": {:.2e}, \"sec\": {:.3}, \"s_coarse\": {:.15}, \"t_alm\": {:.3}, \"s_alm0\": {:.15}, \"trace\": [{}], \"fp\": \"{:016x}\", \"ncontacts\": {}{}{}}}",
                  sr, sq, viol, nev, outer, pit, pr, flips, mg, mw, t0.elapsed().as_secs_f64(), s_coarse, t_alm, s_alm0, trace.iter().map(|q| format!("[{},{:.4},{:.15},{},{:.3e},{:.3e},{},{}]", q.0, q.1, q.2, q.3, q.4, q.5, q.6, q.7)).collect::<Vec<_>>().join(","), fp, ncont, format!(", \"fin\": [{}]", FIN_LOG.lock().unwrap().iter().map(|q| format!("\"{q}\"")).collect::<Vec<_>>().join(",")) + &if a.iter().any(|t| t == "--ident") { format!(", \"fps\": [{}]", IDENT_FPS.lock().unwrap().iter().map(|h| format!("\"{:016x}\"", h)).collect::<Vec<_>>().join(",")) } else { String::new() }, round_info + &soft_info + &frozen_info);
         let tr = TRAJ.lock().unwrap();
-        let extra = format!(", \"deadline\": {}, \"diverged\": {}{}", late(), DIVERGED.load(Ordering::Relaxed),
+        let se = *SLP_EXIT.lock().unwrap();
+        let extra = format!(", \"slp_exit\": \"{}\", \"slp_amb\": {}, \"slp_amb_kept\": {}, \"slp_flip_lps\": {}, \"deadline\": {}, \"diverged\": {}{}", se.0, se.1, se.2, se.3, late(), DIVERGED.load(Ordering::Relaxed),
                             if want_traj { format!(", \"traj\": [{}]", tr.iter().map(|q| format!("[{},{:.12},{:.3e},{:.1e},{:.4}]", q.0, q.1, q.2, q.3, q.4)).collect::<Vec<_>>().join(",")) } else { String::new() });
         let json = json_finite(&(json[..json.len() - 1].to_string() + &extra + "}"));
         (json, sr, xq)

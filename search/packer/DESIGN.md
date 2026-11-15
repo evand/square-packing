@@ -9,14 +9,14 @@ a new campaign file.  There are no campaign scripts.
 
 | layer | where | what |
 |---|---|---|
-| store | `pk/store.py`, `pk.py` | every packing (dedupe, provenance, parent links, status; every driver records parents: `parents.json`, `_p<id>_` file names, the move log, or `pk.py import --parent`; `pk.py lineage` reads them all).  Read with `pk.py get` / queries; write through `pk/sink.py`.  New near-record non-45-degree packings are re-quenched on entry (`pk/converge.py`). |
+| store | `pk/store.py`, `pk.py` | every packing (dedupe, provenance, parent links, status; every driver records parents: `parents.json`, `_p<id>_` file names, the move log, or `pk.py import --parent`; `pk.py lineage` reads them all).  Read with `pk.py get` / queries; write through `pk/sink.py`.  New near-record non-45-degree packings are raised to a convergence level on entry (`pk/level.py`, config `pk/level.yaml`: randomized shrink-only component steps, one unit-log row per step; replaced the fixed `pk/converge.py` re-quench 11-14). |
 | engine | `pk/engine.py` | `fq_quench(inp, QOpt)`: the one fq call path; `QOpt` = every fq flag |
 | registries | `pk/moves.py` (`@move`), `pk/fill.py` (`@placer`), `pk/schedules.py` (named QOpts) | building blocks with declared parameter spaces |
 | stages, chains | `pk/stages.py` | one contract over all registries; a chain is `a(k=v) \| b \| ...` |
 | events, scorers | `pk/events.py`, `<plugin>/goals/*.yaml` | the loop below |
 | pool | `pk/tasks.py` | short single-threaded units by priority: the default way compute starts |
 | jobs | `pk/jobs.py` | long runs that cannot be split; the pool counts them as outside load |
-| follow-ups | `pk/react.py` | new store rows -> pool units (converge, near misses, plugin rules); `hold` for isolated experiments |
+| follow-ups | `pk/react.py` | new store rows -> pool units (level, near misses, plugin rules); `hold` for isolated experiments |
 | reports | `python3 -m pk.events report NAME`, `pk.py yield`, the plugin's status report | numbers from the store |
 
 

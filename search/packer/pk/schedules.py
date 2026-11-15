@@ -23,6 +23,7 @@ from .engine import QOpt, SCREEN
 OPS_NAMES = ('polish', 'shrink', 'kshrink', 'soft05', 'soft15', 'soft15c', 'loose')
 _OPS = {
     'polish': QOpt(loosen=1.0, no_alm=True),                                     # rigid baseline
+    'polish.deep': QOpt(loosen=1.0, no_alm=True, flip_top=64, pit=600),          # = engine.POLISH_DEEP (11-14, pk/level)
     'shrink': QOpt(loosen=1.0, shrink=True),                                     # fixed-side overlap relax + shrink hops
     'kshrink': QOpt(loosen=1.0, kick=0.02, shrink=True),
     'soft05': QOpt(loosen=1.0, round_r0=0.05, hold_f=1.0, round_steps=40, round_kick=0.03),

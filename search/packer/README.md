@@ -18,7 +18,7 @@ History (the lab log to 10-24): `archive/PACKER-2026-10.md`.
 
 ## Files
 
-- `pk/`: the library (store, sink, converge, engine, stages, moves, fill, schedules, events, families, parents, jobs,
+- `pk/`: the library (store, sink, level, converge, engine, stages, moves, fill, schedules, events, families, parents, jobs,
   ingestion).
 - `explore.py`: the within-n local search (a future source of the event loop).  `compose2.py`, `mondrian.py`, `rectlib.py`: piece
   composition.  `dgen.py`, `bandflip.py`, `harden.py`, `lcut.py`, `ladd.py`, `crop.py`: generators and moves still to be

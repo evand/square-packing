@@ -21,7 +21,8 @@ Tables
                                            status queued / running / done / candidate / failed; drained by `pk.py finish`
   packing.cluster  -- region label for parent sampling (10-14; definition from analysis/similarity110.md), NULL = unset
 
-status: raw (imported, f64-feasible within tol) < screened < polished < certified; or not-min / infeasible / unresolved.
+status: raw (imported, f64-feasible within tol) < screened < polished < level1 (a convergence policy applied, pk/level.py)
+< certified; or not-min / infeasible / unresolved.
 """
 from __future__ import annotations
 import collections, datetime, json, math, os, sqlite3
@@ -30,7 +31,12 @@ from .packing import Packing
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT = os.environ.get('PK_STORE', os.path.join(HERE, '..', 'runs', 'store.sqlite'))
-RANK = dict(infeasible=-1, raw=0, screened=1, polished=2, unresolved=2, **{'not-min': 3}, weak=4, certified=5)
+RANK = dict(infeasible=-1, raw=0, screened=1, polished=2, unresolved=2, **{'not-min': 3}, weak=4, certified=5,
+            level1=2.5)
+# level1 (11-14, pk/level.py): one draw of a convergence policy was applied (which components: the move log, mechanism
+# 'level:<version>').  Not a local-minimum claim.  Above 'polished' because rows marked polished by older pipelines are
+# measurably not converged (they get raised); below the exact verdicts.  A later policy that should redo level1 rows
+# gets a new name here with a higher rank (below 3).
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS packing (
@@ -170,6 +176,16 @@ class Store:
             kw['tags'] = json.dumps(sorted(set(kw['tags'])))
         cols = ', '.join(f'{k}=?' for k in kw)
         self.db.execute(f'UPDATE packing SET {cols} WHERE id=?', (*kw.values(), pid)); self.db.commit()
+
+    def raise_status(self, pid, status, commit=True):
+        """set status if it ranks above the current one (never on an infeasible row) -> True if changed"""
+        r = self.db.execute('SELECT status FROM packing WHERE id=?', (pid,)).fetchone()
+        if r is None or r[0] == 'infeasible' or RANK.get(status, 0) <= RANK.get(r[0], 0):
+            return False
+        self.db.execute('UPDATE packing SET status=? WHERE id=?', (status, pid))
+        if commit:
+            self.db.commit()
+        return True
 
     def tag(self, pid, *tags, remove=()):
         t = set(json.loads(self.db.execute('SELECT tags FROM packing WHERE id=?', (pid,)).fetchone()[0]))

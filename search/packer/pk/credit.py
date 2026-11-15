@@ -19,7 +19,7 @@ from .yieldrep import key_of
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FEAS = "status!='infeasible' AND (pen IS NULL OR pen<=1e-9) AND (grid IS NULL OR grid=0)"
-PASS = ('polish', 'converge', 'goal-ref')                        # shrink-only: credit passes through
+PASS = ('polish', 'converge', 'goal-ref', 'level')                        # shrink-only: credit passes through
 
 
 def _arm_family(goal, job, cache={}):

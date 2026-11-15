@@ -29,16 +29,15 @@ def rule(name):
     return deco
 
 
-@rule('converge')
-def _converge(st, ids, batch=8, cap=50):
-    """near-record rows -> units of a few packings each (about 5 CPU-s per packing)"""
-    from . import converge
-    J = [i for i, _, _ in converge.select(st, ids=ids, cap=cap)]
-    cmds = [[sys.executable, 'pk.py', 'converge', '--serial', '--ids', *map(str, J[k:k + batch])]
-            for k in range(0, len(J), batch)]
-    if cmds:
-        tasks.add('converge', cmds, cwd=PK_DIR)
-    return len(J)
+@rule('level')
+def _level(st, ids):
+    """rows near the best whose level (store status) is below the policy's target -> pool units that raise them
+    (pk/level.py; 11-14, replaces the 'converge' rule: one rule for every source of rows, no per-source code)"""
+    from . import level
+    cfg = level.config()
+    k = level.queue(st, ids, cfg)
+    level.maybe_update(cfg)                    # inclusion probabilities from the unit log, at most every decay.every_h
+    return k
 
 
 @rule('nearmiss')
