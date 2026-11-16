@@ -706,6 +706,7 @@ if __name__ == '__main__':
     ap.add_argument('--frontier-s', type=float, default=None, help='best known side (default: best start)')
     ap.add_argument('--resume', action='store_true', help='continue from <out>/state.json (time offset carried over)')
     ap.add_argument('--out'); ap.add_argument('--report'); ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--campaign', help='pool campaign for the proposal units (default: the script name)')
     ap.add_argument('--kick-retry', type=int, default=0, help='after the full polish, up to N kicked re-quenches (sigma '
                     '--kick-sigma); a strictly lower line-free result replaces the polished one (breaks fq polish stalls; 0 = off)')
     ap.add_argument('--kick-sigma', type=float, default=1e-4)
@@ -807,7 +808,7 @@ if __name__ == '__main__':
         if a.polish_gate:                    # gate-ref run (10-15): far seeds; polish near the run's own best
             return (ar_best[0] if a.gate_ref == 'run' else min(frontier_s, ar_best[0])) + a.polish_gate
         return (min(e['s'] for e in ar.E) + a.polish_margin) if a.polish_margin else float('inf')
-    with tasks.Executor() as ex:
+    with tasks.Executor(a.campaign) as ex:
         def submit():
             fr = None; pick = None
             if focus[0] is not None and focus[1] > 0 and rng.random() < a.focus_share:   # FB1: fresh run best
@@ -912,6 +913,11 @@ if __name__ == '__main__':
             s0, sq0 = mcmin.load_deg(e['path'])
             r = hop.quench(s0, sq0, tmp, opt=POLISH)
             if r and r[0] < e['s'] - 1e-12:
+                from layout import full_lines
+                pr = os.path.join(tmp, 'refine.txt'); mcmin.write_deg(pr, r[0], r[1])
+                if full_lines(pr, k):            # a grid-locked refine (side >= k by its full line) is not a basin
+                    print(f'refine b{e["i"]} {e["s"]:.12f} -> {r[0]:.12f} grid-locked: dropped', flush=True)
+                    continue
                 e2, isnew = ar.add(r[0], r[1], e['i'], 'refine', time.time() - t0)
                 print(f'refine b{e["i"]} {e["s"]:.12f} -> {r[0]:.12f}', flush=True)
     ar.dump(stats, time.time() - t0)
