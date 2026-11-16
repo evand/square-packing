@@ -36,21 +36,37 @@ def inside(P, cx, cy):
 
 
 def best_cuts(sq, s, d, step, m, sep):
+    """the m best-scoring cuts on a step grid, pairwise farther than sep (L1) apart: rows (score, cx, cy, max kept f).
+    Vectorised (11-15): sample counts per square in each vertical / horizontal strip, minus the crossing cell's, so a
+    cut costs one top-d partition over N squares instead of N x 49 point tests (n ~ 1000: minutes -> seconds)."""
     P = samples(sq)
-    R = []
-    for cx in np.arange(0, s - 1 + 1e-9, step):
-        for cy in np.arange(0, s - 1 + 1e-9, step):
-            f = inside(P, cx, cy)
-            o = np.argsort(-f)
-            rem, kept = o[:d], o[d:]
-            R.append((float(f[kept].sum() + (1 - f[rem]).sum()), float(cx), float(cy), float(f[kept].max())))
-    R.sort()
+    X, Y = P[..., 0], P[..., 1]
+    ns = P.shape[1]
+    g = np.arange(0, s - 1 + 1e-9, step)
+    IX = (X[:, :, None] >= g) & (X[:, :, None] < g + 1)        # (N, ns, G): sample in the vertical strip at g
+    IY = (Y[:, :, None] >= g) & (Y[:, :, None] < g + 1)
+    CX, CY = IX.sum(1), IY.sum(1)                              # (N, G) integer counts
+    S, MX = np.empty((len(g), len(g)), np.int64), np.zeros((len(g), len(g)))
+    for i in range(len(g)):
+        C = CX[:, i, None] + CY                                # (N, G over cy)
+        near = np.nonzero(CX[:, i])[0]
+        if len(near):
+            C[near] -= (IX[near, :, i][:, :, None] & IY[near]).sum(1)
+        tot = C.sum(0)
+        part = -np.partition(-C, [d - 1, d] if 0 < d < len(sq) else d - 1 if d else 0, axis=0)
+        top = part[:d].sum(0)
+        if d < len(sq):
+            MX[i] = part[d] / ns
+        S[i] = tot + ns * d - 2 * top                          # (kept inside + removed outside) x ns
+    o = np.lexsort((np.tile(g, len(g)), np.repeat(g, len(g)), S.ravel()))
     out = []
-    for r in R:
-        if all(abs(r[1] - q[1]) + abs(r[2] - q[2]) > sep for q in out):
+    for q in o:
+        i, j = divmod(int(q), len(g))
+        r = (float(S[i, j]) / ns, float(g[i]), float(g[j]), float(MX[i, j]))
+        if all(abs(r[1] - u[1]) + abs(r[2] - u[2]) > sep for u in out):
             out.append(r)
-        if len(out) >= m:
-            break
+            if len(out) >= m:
+                break
     return out
 
 
@@ -100,6 +116,7 @@ def main():
     ap.add_argument('--reps', type=int, default=2); ap.add_argument('--random', type=int, default=120)
     ap.add_argument('--step', type=float, default=0.05); ap.add_argument('--sep', type=float, default=0.15)
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--campaign', help='pool campaign for the quench units (default: the script name)')
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
     from pk.store import Store
@@ -132,7 +149,7 @@ def main():
         for t in range(a.random):
             J.append(('random', src, a.n, k, 0, 0, (1.02, 1.05)[t % 2], rng.randrange(10 ** 9)))
     t0 = time.time()
-    R = run_jobs(job, J, timeout=1200)
+    R = run_jobs(job, J, timeout=1200, campaign=a.campaign)
     R = [r for r in R if isinstance(r, dict)]
     with open(f'{a.out}/seeds.jsonl', 'w') as fo:
         for i, r in enumerate(R):
