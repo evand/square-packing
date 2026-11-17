@@ -18,7 +18,6 @@ External posts: ask Evan explicitly per post.  **Before any bound-chasing run, c
 ## Waiting on Evan
 - [ ] Review the Lean explainer (`notes/lean-explainer-draft.html`, artifact FJPhwWoQLhdkcerwh4VBwY) → site page.
 - [ ] Compute OKs: s(29) grade-C (`search/exact/homotopy/N29.md` §Pickup); 17 grade-C timeouts uncapped; regularize the 16 raw records; #279 replay (`tasks/s59-replay/`).
-- [ ] Decide: n = 88 strip-family test set (~16 CPU-h; TT2 is done, results not 110-shaped → drop?).
 - [ ] Posts: VibeMathed s(21), s(32), k²−3, k²−4 (`outreach/drafts-s21-s32.md`); variant lists to jlevy (after the write-up below).
 - [ ] Time-lapse records video (`site/timelapse/`): Evan to return; store sighting times are local, not UTC.
 
