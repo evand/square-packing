@@ -38,7 +38,8 @@ def quench(s, sq, tmp, extra=(), opt=None):
         opt = QOpt.from_args([*EXTRA, *extra])
     r = fq_quench((s, sq), opt, tmp=tmp, binary=FQ, timeout=900, mod90=True)
     d = r.stats(whole=True)
-    if not (d['min_gap'] >= 0 and d['min_wall'] >= 0):
+    g, w = d.get('min_gap'), d.get('min_wall')
+    if g is None or w is None or not (g >= 0 and w >= 0):    # None: fq diverged (non-finite -> null in its JSON)
         return None
     s2, sq2 = mcmin.load_deg(r.out)
     return s2, sq2, d
