@@ -6,7 +6,7 @@ aim for 10-60 s, a few minutes at most.  A campaign is a stream of units with a 
 repeated until its CPU budget is spent (`repeat`; the command picks its own work when it starts).  Nothing is preempted:
 a new high-priority campaign takes each slot as a unit ends.
 
-  python3 pk/tasks.py add CAMPAIGN [--prio high|normal|low] [--cwd DIR] -- CMD ARGS...    one unit
+  python3 pk/tasks.py add CAMPAIGN [--prio now|high|normal|low] [--cwd DIR] -- CMD ARGS...    one unit
   python3 pk/tasks.py add CAMPAIGN [--prio ...] --file LINES                              one unit per line ('-': stdin)
   python3 pk/tasks.py repeat CAMPAIGN --budget CPU_H [--prio low] -- CMD ARGS...
   python3 pk/tasks.py repeat CAMPAIGN --every SECONDS [--prio ...] -- CMD   one at a time, no budget, keeps the pool up
@@ -18,6 +18,11 @@ a new high-priority campaign takes each slot as a unit ends.
 
 Rules.  A unit starts while running units + outside load < limit.  Outside load = runnable threads (/proc/loadavg)
 minus running units and NOISE, smoothed: renders, long `jobs.py start` runs and everything else make the pool start fewer units.
+Priority `now` (11-15) is for interactive requests only (a person is waiting for the result): its units start at once,
+over the limit and the outside load, up to `limit` running `now` units of their own.  Nothing is preempted: the pool
+runs over the limit until other units end, and every other unit still waits for running units (`now` ones included) +
+outside load < limit.  A `now` repeat campaign without pending units takes at most one such extra slot (more only
+within the limit).  `limit 0` holds `now` units too (a drained pool stays drained for timing runs).
 Next unit: highest priority, then the campaign with the fewest running units, then fewest finished (equal priorities
 share evenly, also when slots free one at a time).
 A command exits 75 for "nothing to do now": its campaign backs off, and a repeat campaign ends after IDLE_END s of
@@ -38,7 +43,7 @@ except ImportError:
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIR = os.path.abspath(os.environ.get('PK_TASKS', os.path.join(HERE, '..', 'runs', 'tasks')))
 LIMIT = 16               # slots (~/math/CLAUDE.md: about 16 busy processes)
-PRIO = {'high': 0, 'normal': 1, 'low': 2}
+PRIO = {'now': -1, 'high': 0, 'normal': 1, 'low': 2}     # now: started over the limit (docstring)
 EX_IDLE = 75             # EX_TEMPFAIL: "nothing to do right now"
 BACKOFF = 15.0           # s a campaign waits after an idle exit
 IDLE_END = 600.0         # s of only idle exits that end a repeat campaign
@@ -77,17 +82,20 @@ def runnable():
 
 # ------------------------------------------------------------------ the dispatcher
 
-def _pick(db, now):
-    """-> (campaign, unit id or None, repeat cmd, cwd) of the next unit, or None"""
+def _pick(db, now, urgent=False):
+    """-> (campaign, unit id or None, repeat cmd, cwd) of the next unit, or None.  urgent: only `now` campaigns, and a
+    repeat one only while it has no running unit (the over-limit start, see dispatch)"""
     return db.execute(
         "SELECT name, (SELECT MIN(id) FROM unit WHERE campaign=name AND state='pending') u, repeat, cwd FROM campaign "
         "WHERE status='active' AND next_t<=? AND (u IS NOT NULL OR repeat IS NOT NULL) "
         "AND NOT (every IS NOT NULL AND EXISTS (SELECT 1 FROM unit WHERE campaign=name AND state='running')) "   # --every: one at a time, even when a unit hangs past the interval
+        + (f"AND prio<={PRIO['now']} AND (u IS NOT NULL OR NOT EXISTS (SELECT 1 FROM unit WHERE campaign=name AND state='running')) "
+           if urgent else "") +
         "ORDER BY prio, "
         "(SELECT COUNT(*) FROM unit WHERE campaign=name AND state='running'), units + fails, t0 LIMIT 1", (now,)).fetchone()
 
 
-def _launch(db, pick):
+def _launch(db, pick, urgent=False):
     name, uid, rep, cwd = pick
     if uid is None:
         uid = db.execute("INSERT INTO unit(campaign, cmd, cwd, state) VALUES (?,?,?,'pending')", (name, rep, cwd)).lastrowid
@@ -105,7 +113,7 @@ def _launch(db, pick):
             out.write(f'cannot start: {e}\n'); _finish(db, uid, name, 127, 0.0, 0.0); return None
     db.execute("UPDATE unit SET state='running', pid=?, t0=? WHERE id=?", (p.pid, t_l, uid))
     db.execute('UPDATE campaign SET next_t=?+every WHERE name=? AND every IS NOT NULL', (time.time(), name))
-    return p, uid, name, time.time()
+    return p, uid, name, time.time(), urgent
 
 
 def _finish(db, uid, name, rc, cpu, wall):
@@ -190,13 +198,21 @@ def dispatch():
                 break
             if not pid:
                 break
-            p, uid, name, t0 = live.pop(pid)
+            p, uid, name, t0, _ = live.pop(pid)
             p.returncode = os.waitstatus_to_exitcode(status)
             _finish(db, uid, name, p.returncode, ru.ru_utime + ru.ru_stime, now - t0)
         if now - last_sample >= 1.0:
             ema, last_sample = 0.8 * ema + 0.2 * max(0, runnable() - 1 - len(live)), now     # - 1: the dispatcher itself
         cap = limit(db)
         outside = 0 if os.environ.get('PK_TASKS_NO_OUTSIDE') else max(0, round(ema - NOISE))     # (tests on a busy machine)
+        urgent = sum(r[4] for r in live.values())  # running `now` units: up to cap of them, over the limit
+        while urgent < cap:
+            p = _pick(db, now, urgent=True)
+            if not p:
+                break
+            r = _launch(db, p, True)
+            if r:
+                live[r[0].pid] = r; urgent += 1
         while len(live) + outside < cap:
             p = _pick(db, now)
             if not p:
@@ -295,7 +311,7 @@ def ls(show_done=5):
                       "(SELECT COUNT(*) FROM unit u WHERE u.campaign=c.name AND state='pending') FROM campaign c "
                       "ORDER BY status='done', status!='active', CASE WHEN status='active' THEN prio ELSE 0 END, t0 DESC",
                       (time.time(),)).fetchall()
-    names = {v: k for k, v in PRIO.items()}
+    names = {v: k for k, v in PRIO.items()}         # (a prio outside PRIO, from a newer tasks.py: shown as its number)
     print(f'{"campaign":24s} {"prio":6s} {"status":9s} {"run":>4s} {"wait":>6s} {"units":>7s} {"fail":>5s} {"CPU-h":>8s} '
           f'{"mean s":>7s} {"max s":>6s}')
     ended = 0
@@ -306,7 +322,7 @@ def ls(show_done=5):
         n = r[4] + r[5]
         budget = f' of {r[10]:g}' if r[10] else ''
         flag = f'  LONG UNIT {r[12]:.0f} s' if (r[12] or 0) > 600 else ''        # a unit running now (max s: all time)
-        print(f'{r[0]:24s} {names[r[1]]:6s} {r[2]:9s} {r[11]:4d} {"repeat" if r[9] else r[13]:>6} {r[4]:7d} {r[5]:5d} '
+        print(f'{r[0]:24s} {names.get(r[1], str(r[1])):6s} {r[2]:9s} {r[11]:4d} {"repeat" if r[9] else r[13]:>6} {r[4]:7d} {r[5]:5d} '
               f'{r[6] / 3600:8.2f} {r[7] / max(n, 1):7.1f} {r[8]:6.0f}{budget}{flag}{"  " + r[3] if r[3] else ""}')
     run = db.execute("SELECT COUNT(*) FROM unit WHERE state='running'").fetchone()[0]
     cap, outside = limit(db), max(0, runnable() - run)
@@ -326,8 +342,9 @@ class Executor:
     script's name).  Every unit is a fresh process with the caller's environment: `initializer(*initargs)` runs in it
     before its calls, and `timeout` (s, per unit) kills an overdue unit even inside C code (its calls raise TimeoutError;
     not a campaign failure).  prio defaults to $PK_PRIO, else 'normal' (`PK_PRIO=low python3 script.py` backgrounds a
-    whole script).  Leaving the block waits for the calls, as ProcessPoolExecutor does; leaving it by an
-    exception (or shutdown(cancel_futures=True)) drops this executor's calls that have not started."""
+    whole script; `PK_PRIO=now` only for a run a person is waiting for, see the module docstring).  Leaving the block
+    waits for the calls, as ProcessPoolExecutor does; leaving it by an exception (or shutdown(cancel_futures=True))
+    drops this executor's calls that have not started."""
     def __init__(self, campaign=None, prio=None, initializer=None, initargs=(), timeout=None):
         prio = prio or os.environ.get('PK_PRIO', 'normal')       # PK_PRIO: a whole script's calls at one priority
         self.campaign, self.prio, self.calls = campaign or default_campaign(), prio, {}
