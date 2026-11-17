@@ -3,7 +3,7 @@ claim balance across conditions, record (tries / wins, new parents, condition be
 
   python3 pk/tests/test_events.py
 """
-import math, os, random, sys, tempfile, time
+import math, os, random, sqlite3, sys, tempfile, time
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from pk import events as E
@@ -293,6 +293,320 @@ def test_tilted():
     print('tilted ok')
 
 
+def tilt_fixture(tau=None):
+    """a tilted campaign with crafted options (one per parent, so every option is queued and logs _w): down (gap_tau
+    when tau is given) on pids 1-4, walk on 5-8, floor (share) on 9-10; w(101) = 2; an empty store for _same_kind"""
+    d = tempfile.mkdtemp(); p = os.path.join(d, 'ttilt.yaml')
+    gt = f', gap_tau: {tau}' if tau is not None else ''
+    open(p, 'w').write(f"""goal: ttilt
+budget_cpu_h: 1
+predictions: [test]
+events:
+  ns: [100, 101]
+  weight: {{default: 1.0, 101: 2.0}}
+  moves:
+    relax: {{chain: 'relax.round.05c.p5', once: true, relax: true}}
+    down: {{chain: 'perturb.kick | relax.round.05c.p5', dn: -1, tags: {{kind: down, w: 0.5{gt}}}}}
+    walk: {{chain: 'perturb.kick | relax.round.05c.p5', tags: {{kind: walk, w: 0.8}}}}
+    floor: {{chain: 'relax.round.05c.p5', tags: {{kind: floor, share: 0.1}}}}
+  policies: [tilted]
+  draws: 1
+  batch: 64
+  batch_per_n: 64
+""")
+    cfg = E.load(p)
+    db = E.connect(os.path.join(d, 'ev.sqlite'))
+    st = os.path.join(d, 'store.sqlite')
+    sqlite3.connect(st).execute('CREATE TABLE packing(id INTEGER PRIMARY KEY, parent INT)')
+    gaps = [0.0, 1e-5, 3e-5, 7e-5, 0.0, 2e-5, 5e-5, 1e-4, 1e-5, 4e-5]
+    opts = []
+    for pid, gap in zip(range(1, 11), gaps):
+        mv = 'down' if pid <= 4 else 'walk' if pid <= 8 else 'floor'
+        n = 100 + pid % 2; n0 = n + 1 if mv == 'down' else n
+        opts.append(dict(pid=pid, n0=n0, n=n, move=mv, tags=cfg['moves'][mv]['tags'], gap=gap))
+    ctx = dict(cfg=cfg, cond='tilted', now=time.time(), cpu={}, draws=1, db=db)
+    return opts, ctx, (lambda: sqlite3.connect(f'file:{st}?mode=ro', uri=True))
+
+
+# 11-16: _tilted on tilt_fixture() with random.Random(7), recorded from the code before the gap term existed:
+# returned utilities (rounded to 12 digits) and pid -> (_w, _den, _k)
+TILT_U0 = [9.958693608334, 0.332171743235, 0.640949176282, 0.436116660278, 2.004017883369, 0.495176797205,
+           1.154866767794, 1.131514599205, 0.166610154918, 1.26246016136]
+TILT_P0 = {1: (1.0, 8.666666666666668, 0), 2: (0.5, 0.5000000000000021, 9), 3: (1.0, 4.466666666666669, 3),
+           4: (0.5, 1.57777777777778, 7), 5: (1.6, 7.666666666666668, 1), 6: (0.8, 2.37777777777778, 6),
+           7: (1.6, 6.066666666666668, 2), 8: (0.8, 3.17777777777778, 5), 9: (0.5777777777777778, 1.07777777777778, 8),
+           10: (0.2888888888888889, 3.4666666666666686, 4)}
+
+
+def _run_tilted(tau):
+    opts, ctx, sro = tilt_fixture(tau)
+    old = E.store_ro
+    try:
+        E.store_ro = sro
+        u, out = E._tilted(opts, ctx, random.Random(7))
+    finally:
+        E.store_ro = old
+    return opts, u, {o['pid']: x for o, x in zip(opts, out) if x}
+
+
+def test_tilted_gap_flat():
+    """no gap_tau: the same utilities and propensities as before the gap term, and no _g logged"""
+    opts, u, P = _run_tilted(None)
+    assert np.allclose(np.round(u, 12), TILT_U0, rtol=0, atol=1e-12), list(u)
+    assert set(P) == set(TILT_P0)
+    for pid, (w, den, k) in TILT_P0.items():
+        assert P[pid]['_w'] == w and P[pid]['_den'] == den and P[pid]['_k'] == k, (pid, P[pid])
+        assert '_g' not in P[pid]
+    print('tilted gap flat ok')
+
+
+def test_tilted_gap_tau():
+    """gap_tau on one move: _w ratios between its parents = exp(-(gap1 - gap2) / tau) (w(n) and tags.w divided out);
+    the other moves' weights are unchanged; _g logged on the tagged move only"""
+    tau = 2e-5
+    opts, _, P = _run_tilted('2.0e-5')                            # YAML 1.1: '2e-5' (no dot) would be a string
+    _, _, P0 = _run_tilted(None)
+    o = {x['pid']: x for x in opts}
+    wn = lambda pid: 2.0 if o[pid]['n'] == 101 else 1.0
+    down = [pid for pid in P if o[pid]['move'] == 'down']
+    assert len(down) == 4
+    for a in down:
+        assert abs(P[a]['_g'] - round(math.exp(-o[a]['gap'] / tau), 6)) < 1e-12, P[a]
+        for b in down:
+            r = (P[a]['_w'] / wn(a)) / (P[b]['_w'] / wn(b))
+            assert abs(r - math.exp(-(o[a]['gap'] - o[b]['gap']) / tau)) < 1e-12 * max(1.0, r), (a, b, r)
+            assert abs(P[a]['_w'] / P0[a]['_w'] - math.exp(-o[a]['gap'] / tau)) < 1e-12
+    for pid in P:
+        if o[pid]['move'] == 'walk':                              # untagged move: weight unchanged
+            assert P[pid]['_w'] == P0[pid]['_w'] and '_g' not in P[pid], (pid, P[pid], P0[pid])
+    # the share move keeps its share of the (now smaller) total
+    sh = sum(P[p]['_w'] for p in P if o[p]['move'] == 'floor'); W = P[down[0]]['_W']
+    assert abs(sh / W - 0.1) < 1e-12, sh / W
+    print('tilted gap tau ok')
+
+
+def test_gap_tau_validation():
+    for bad in ('0', '-1.0e-5', "'x'", 'true'):
+        try:
+            tilt_fixture(bad); assert False, bad
+        except ValueError as ex:
+            assert 'gap_tau' in str(ex) and 'down' in str(ex) and 'ttilt.yaml' in str(ex), ex
+    tilt_fixture('null'); tilt_fixture('3.0e-5'); tilt_fixture('1')
+    print('gap_tau validation ok')
+
+
+def _pool_campaign(d, pool_cross, name='tpool'):
+    """targets [100]; walk at 100 and add from 99: one target and one cross parent n.  A temp store with 12 packings
+    per n (ids n * 100 + j) and families.near replaced by a slice of them (the call's limit is the pool size)"""
+    p = os.path.join(d, name + '.yaml')
+    open(p, 'w').write(f"""goal: {name}
+budget_cpu_h: 1
+predictions: [test]
+events:
+  ns: [100]
+  moves:
+    walk: {{chain: 'perturb.kick | relax.round.05c.p5'}}
+    add: {{chain: 'grow.add | relax.round.05c.p5', dn: 1}}
+  policies: [rule, uniform]
+  pool: 2
+  pool_cross: {'null' if pool_cross is None else pool_cross}
+""")
+    t = time.time() + len(os.listdir(d))                          # a new mtime: load() caches per (path, mtime)
+    os.utime(p, (t, t))
+    return p
+
+
+def _with_store(d, fn):
+    import sqlite3
+    from pk import families as F
+    sp = os.path.join(d, 'store.sqlite')
+    if not os.path.exists(sp):
+        st = sqlite3.connect(sp)
+        st.executescript('CREATE TABLE packing(id INTEGER PRIMARY KEY, n INT, s REAL, added TEXT, status TEXT, pen REAL, '
+                         'family TEXT, parent INT); CREATE TABLE frontier(n INT, s REAL); '
+                         'CREATE TABLE expansion(packing INT, mechanism TEXT, child INT);')
+        for n in E.row_ns([100]):
+            for j in range(12):
+                st.execute("INSERT INTO packing VALUES (?,?,?,'2026-11-01T00:00:00','ok',NULL,'V',NULL)",
+                           (n * 100 + j, n, GRID(n) - 0.05 + 1e-4 * j))
+        st.commit(); st.close()
+    calls = []
+
+    def near(st, n, s_max, exclude=(), limit=400, **kw):
+        calls.append((n, limit))
+        return [(i, s, None, f) for i, s, f in st.execute('SELECT id, s, family FROM packing WHERE n=? ORDER BY s LIMIT ?',
+                                                          (n, limit))]
+    old = E.store_ro, F.near
+    try:
+        E.store_ro = lambda: sqlite3.connect(f'file:{sp}?mode=ro', uri=True)
+        F.near = near
+        return fn(), calls
+    finally:
+        E.store_ro, F.near = old
+
+
+def _pool_sizes(db, name='tpool'):
+    return {(c, n): k for c, n, k in db.execute('SELECT cond, n, COUNT(*) FROM parent WHERE campaign=? GROUP BY cond, n',
+                                                (name,))}
+
+
+def test_pool_cross():
+    """pool_cross: the larger pool only at the non-target parent n; unset = pool everywhere"""
+    d = tempfile.mkdtemp()
+    db = E.connect(os.path.join(d, 'ev.sqlite'))
+    cfg = E.load(_pool_campaign(d, 5))
+    assert cfg['pool_cross'] == 5 and E.parent_ns(cfg) == [99, 100]
+    (_, k), calls = _with_store(d, lambda: E.add(db, cfg['path']))
+    assert sorted(calls) == [(99, 5), (100, 2)], calls
+    assert _pool_sizes(db) == {('rule', 99): 5, ('rule', 100): 2, ('uniform', 99): 5, ('uniform', 100): 2}, _pool_sizes(db)
+    d2 = tempfile.mkdtemp(); db2 = E.connect(os.path.join(d2, 'ev.sqlite'))
+    _, calls = _with_store(d2, lambda: E.add(db2, _pool_campaign(d2, None)))
+    assert sorted(calls) == [(99, 2), (100, 2)], calls
+    for bad in ('0', '2.5', 'true'):
+        try:
+            E.load(_pool_campaign(tempfile.mkdtemp(), bad)); assert False, bad
+        except ValueError as ex:
+            assert 'pool_cross' in str(ex)
+    print('pool_cross ok')
+
+
+def test_top_up():
+    """add --top-up: missing pool rows at existing parent n are added; existing parent rows and bests untouched; a
+    plain re-add adds nothing at existing n"""
+    d = tempfile.mkdtemp()
+    db = E.connect(os.path.join(d, 'ev.sqlite'))
+    _with_store(d, lambda: E.add(db, _pool_campaign(d, None)))
+    assert _pool_sizes(db) == {('rule', 99): 2, ('rule', 100): 2, ('uniform', 99): 2, ('uniform', 100): 2}
+    db.execute("UPDATE parent SET fresh=1, relaxed=1, unit=77, t_in=5.0 WHERE pid=9900")   # as if the loop had used it
+    db.execute("UPDATE nbest SET s=s-0.01, t=6.0 WHERE n=99")                                # a condition best moved
+    before = (db.execute('SELECT * FROM parent ORDER BY cond, pid').fetchall(),
+              db.execute('SELECT * FROM nbest ORDER BY cond, n').fetchall(), db.execute('SELECT * FROM known ORDER BY n').fetchall())
+    p = _pool_campaign(d, 5)
+    _with_store(d, lambda: E.add(db, p))                                                     # plain re-add: no change
+    assert _pool_sizes(db)[('rule', 99)] == 2
+    (r, calls) = _with_store(d, lambda: E.add(db, p, top_up=True))
+    cfg, k, new = r
+    assert new == {'rule': 3, 'uniform': 3}, new
+    assert sorted(calls) == [(99, 5), (100, 2)], calls
+    assert _pool_sizes(db) == {('rule', 99): 5, ('rule', 100): 2, ('uniform', 99): 5, ('uniform', 100): 2}
+    after = (db.execute('SELECT * FROM parent WHERE pid IN (SELECT pid FROM parent WHERE pid IN (9900, 9901, 10000, 10001)) '
+                        'ORDER BY cond, pid').fetchall(),
+             db.execute('SELECT * FROM nbest ORDER BY cond, n').fetchall(), db.execute('SELECT * FROM known ORDER BY n').fetchall())
+    assert after == before, (after, before)
+    added = db.execute("SELECT fresh, relaxed, unit FROM parent WHERE pid=9904").fetchall()
+    assert added == [(0, 0, None)] * 2, added
+    print('top-up ok')
+
+
+def _rx_campaign(d, rc, name='trx'):
+    """targets [100, 101]; add (dn 1) for every condition, drop (dn -1) for uniform only: cross parent n 99 (add -> 100)
+    and 102 (drop -> 101, uniform only).  Parents per condition: 1 relaxed at 100; 2 unrelaxed at 99, 3 relaxed at 99;
+    4 unrelaxed at 102; 5 unrelaxed at 98 (no move maps 98 to a target).  rc: the relax_cross line (None: not set)"""
+    p = os.path.join(d, name + '.yaml')
+    open(p, 'w').write(f"""goal: {name}
+budget_cpu_h: 1
+predictions: [test]
+events:
+  ns: [100, 101]
+  moves:
+    relax: {{chain: 'relax.round.05c.p5', once: true, relax: true}}
+    walk: {{chain: 'perturb.kick | relax.round.05c.p5'}}
+    add: {{chain: 'grow.add | relax.round.05c.p5', dn: 1}}
+    drop: {{chain: 'shrink.drop | relax.round.05c.p5', dn: -1, conds: [uniform]}}
+  policies: [rule, uniform]
+  window: 1.0e-3
+  unit_cpu: 10
+""" + ('' if rc is None else f'  relax_cross: {rc}\n'))
+    t = time.time() + len(os.listdir(d))                          # a new mtime: load() caches per (path, mtime)
+    os.utime(p, (t, t))
+    cfg = E.load(p)
+    db = E.connect(os.path.join(d, name + '.sqlite'))
+    t = time.time()
+    db.execute("INSERT INTO campaign VALUES (?, ?, 1, 10, 'active', ?, ?)", (name, p, t, t))
+    for cond in cfg['policies']:
+        for pid, n, rel in [(1, 100, 1), (2, 99, 0), (3, 99, 1), (4, 102, 0), (5, 98, 0)]:
+            db.execute('INSERT INTO parent VALUES (?,?,?,?,?,?,?,?,?,NULL)', (name, cond, pid, n, GRID(n) - 0.05, 'V', t - 3600, 0, rel))
+        for n in (98, 99, 100, 101, 102):
+            db.execute('INSERT INTO nbest VALUES (?,?,?,?,?,?)', (name, cond, n, GRID(n) - 0.05, GRID(n) - 0.05, t - 7200))
+    for n in E.row_ns([100, 101]):
+        db.execute('INSERT INTO known VALUES (?,?,?)', (name, n, GRID(n) - 0.05 if n <= 102 else GRID(n)))
+    return cfg, db
+
+
+def _opt_keys(O):
+    return sorted((o['pid'], o['n0'], o['n'], o['move']) for o in O)
+
+
+def test_relax_cross_off():
+    """relax_cross unset (default) = false: no relax option at a non-target n; options and queue as with it off"""
+    d = tempfile.mkdtemp()
+    cfg0, db0 = _rx_campaign(d, None, 'trx0')
+    cfg1, db1 = _rx_campaign(d, 'false', 'trx1')
+    assert cfg0['relax_cross'] is False and cfg1['relax_cross'] is False
+    now = time.time()
+    for cond in ('rule', 'uniform'):
+        O0, O1 = E.options(db0, cfg0, cond, now), E.options(db1, cfg1, cond, now)
+        assert _opt_keys(O0) == _opt_keys(O1)
+        assert not any(o['n0'] not in cfg0['ns'] and o['move'] == 'relax' for o in O0)
+        assert _opt_keys(O0) == [(1, 100, 100, 'walk'), (1, 100, 101, 'add'), (3, 99, 100, 'add')], (cond, _opt_keys(O0))
+    for db in (db0, db1):
+        E.claim(db, 1, random.Random(5))
+    q = lambda db: db.execute('SELECT cond, pid, n0, n, move, util, params, scorer, nopt FROM queue ORDER BY id').fetchall()
+    assert q(db0) == q(db1) and q(db0), (q(db0), q(db1))
+    print('relax_cross off ok')
+
+
+def test_relax_cross_on():
+    """relax_cross: unrelaxed parents at a non-target n get the relax option only where a move the condition may use maps
+    that n to an eligible target; relaxed parents and target-n options are unchanged"""
+    d = tempfile.mkdtemp()
+    cfg, db = _rx_campaign(d, 'true')
+    cfg0, db0 = _rx_campaign(d, None, 'trx0')
+    now = time.time()
+    for cond in ('rule', 'uniform'):
+        O = _opt_keys(E.options(db, cfg, cond, now))
+        extra = [(2, 99, 99, 'relax')] + ([(4, 102, 102, 'relax')] if cond == 'uniform' else [])   # drop: uniform only
+        assert O == sorted(_opt_keys(E.options(db0, cfg0, cond, now)) + extra), (cond, O)
+        assert not any(k[0] == 5 for k in O)                               # 98: no move maps it to a target
+    db.execute("UPDATE known SET s=? WHERE n=101", (GRID(101),))           # 101 grid-only and not eligible: 102 loses it
+    db.execute("UPDATE nbest SET s=?, s0=? WHERE n=101", (GRID(101), GRID(101)))
+    assert not E.eligible(101, E.sides(db, 'trx', 'uniform'))
+    assert (4, 102, 102, 'relax') not in _opt_keys(E.options(db, cfg, 'uniform', now))
+    try:
+        _rx_campaign(tempfile.mkdtemp(), '1'); assert False
+    except ValueError as ex:
+        assert 'relax_cross' in str(ex)
+    print('relax_cross on ok')
+
+
+def test_relax_cross_record():
+    """a relax unit at a non-target parent n: the parent becomes relaxed and offers its cross-n moves, the child joins the
+    pool there relaxed and moves the condition best at that n, but the unit scores no gain and no wins"""
+    d = tempfile.mkdtemp()
+    cfg, db = _rx_campaign(d, 'true')
+    rng = random.Random(2)
+    us = [E.claim(db, 1, rng) for _ in range(4)]                         # relax options go first
+    u = next(x for x in us if x['cond'] == 'rule' and x['pid'] == 2)
+    assert u['move'] == 'relax' and u['n0'] == u['n'] == 99
+    b0 = db.execute("SELECT s FROM nbest WHERE campaign='trx' AND cond='rule' AND n=99").fetchone()[0]
+    s1 = b0 - 1e-3
+    g = E.record(db, u, dict(status='done', apps=[dict(s=s1, cpu=1.0, win=1)], children=[(990, 99, s1, 'V')]), 1.0, 1.0)
+    assert g == 0.0
+    assert db.execute('SELECT wins, gain FROM unit WHERE id=?', (u['id'],)).fetchone() == (0, 0.0)
+    assert db.execute("SELECT wins FROM ptry WHERE campaign='trx' AND cond='rule' AND pid=2 AND move='relax'").fetchone() == (0,)
+    assert db.execute("SELECT s FROM nbest WHERE campaign='trx' AND cond='rule' AND n=99").fetchone()[0] == s1
+    assert db.execute("SELECT relaxed FROM parent WHERE campaign='trx' AND pid=2").fetchall() == [(1,), (1,)]
+    assert db.execute("SELECT relaxed, fresh FROM parent WHERE campaign='trx' AND cond='rule' AND pid=990").fetchone() == (1, 1)
+    O = _opt_keys(E.options(db, cfg, 'rule', time.time()))
+    assert (990, 99, 100, 'add') in O and (2, 99, 100, 'add') in O       # both relaxed: their cross-n move
+    assert not any(k[3] == 'relax' and k[0] in (2, 990) for k in O)
+    rep = E.report(db, 'trx')
+    assert '99: ' in rep and '(parent n)' in rep
+    row = next(x for x in rep.split('\n') if x.startswith('| rule | ')).split(' | ')
+    assert row[4:6] == ['0', '0.000e+00'], row                            # rule: n moved 0, score gain 0
+    print('relax_cross record ok')
+
+
 def test_mixed_policy():
     rng = random.Random(0)
     assert {E.policy('rule+uniform', rng) for _ in range(50)} == {'rule', 'uniform'}
@@ -320,6 +634,14 @@ if __name__ == '__main__':
     test_batch_queue()
     test_mixed_policy()
     test_tilted()
+    test_tilted_gap_flat()
+    test_tilted_gap_tau()
+    test_gap_tau_validation()
+    test_pool_cross()
+    test_top_up()
+    test_relax_cross_off()
+    test_relax_cross_on()
+    test_relax_cross_record()
     test_stop_rule()
     test_eligible()
     test_options_claim_record()

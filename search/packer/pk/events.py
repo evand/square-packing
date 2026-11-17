@@ -7,6 +7,9 @@ of the best at their n become parents at once.  No dispatcher, no quantum, no dr
 
   python3 -m pk.events add CAMPAIGN          register a campaign (a YAML file in a plugin's goals/, by name or path);
                                              again after editing it: new targets get pools, budget / unit edits apply
+  python3 -m pk.events add CAMPAIGN --top-up  also redo the start-pool query at every parent n and add the packings
+                                             missing from the pool (existing parent rows and bests untouched; e.g.
+                                             after raising pool / pool_cross)
   python3 -m pk.events work [--max-idle S]             one worker; in parallel: as pool units (below)
   python3 -m pk.events status | report CAMPAIGN | stop [CAMPAIGN] | resume
 PK_EVENTS=path: another events db (tests; PK_STORE likewise for the store).
@@ -26,6 +29,9 @@ Campaign file (the pre-registration: `predictions` is required; the reading of t
                                # conds: [c, ...] offered only to these conditions (A/B on move sets; 11-02); a source
                                # with one cond feeds only that condition, and its CPU and gains count there
                                # variants: a source's builds per (n, version), overriding the stage's `variants`
+                               # tags: w (fixed weight), share, kind, gap_tau (tilted scorer: weight x exp(-gap / gap_tau),
+                               #   gap = the parent's score gap to the condition's best at its n, same unit as `window`;
+                               #   no gap_tau = flat)
       relax:  {chain: 'relax.round.05c.p5', once: true, relax: true}
       add:    {chain: 'grow.add | relax.round.05c.p5', dn: 1}
       lcut:   {chain: 'shrink.lcut | relax.round.05c.p5', dn: '-(2*k-3)'}   # dn in k = ceil sqrt(parent n): an outer L
@@ -35,6 +41,8 @@ Campaign file (the pre-registration: `predictions` is required; the reading of t
     frozen: []                 # conditions whose outputs never join their pool (isolates the value of chaining)
     window: 2.0e-3             # parents within this score gap (side / sqrt n) of the condition's best at their n
     pool: 8                    # start pool per (condition, parent n): the best distinct store packings in the window
+    pool_cross: null           # start pool at parent n that are not targets (cross-n parents only); null = pool
+    relax_cross: false         # true: unrelaxed parents at a non-target parent n get the relax move there (Rules)
     dedupe: 6                  # distinct = side rounded to this many decimals (4: near-copies of one basin merge)
     exclude: [G, D, S]         # parent families never used (regular packings: perturbing them does not work)
     unit_cpu: 30               # CPU-s per unit (a once-move runs once)
@@ -62,11 +70,15 @@ Rules, every claim:
     only once the row above has that c (`eligible`; Evan 10-27: monotonicity makes deeper entries no easier).  Known
     sides = the store best and the register at campaign start, then each condition's own bests.
   - a parent that is not relaxed offers only the campaign's relax move (marked `relax: true`), so every other move is
-    credited against a relaxed parent; outputs of a chain ending in a relax stage enter relaxed.
+    credited against a relaxed parent; outputs of a chain ending in a relax stage enter relaxed.  At a parent n that
+    is not a target, that relax is offered only with `relax_cross: true` (else such a parent is never used), and only
+    where some other move the condition may use maps the parent n to an eligible target; its unit runs at the parent
+    n, its outputs join the pool and the condition best there, but add no score gain and no wins (targets only).
   - relax options go first (nearest the best first); otherwise options are queued by sampled utility x w(n) (batch
     above); scorers (SCORERS, by the condition name before '-'):
-    uniform, rule (Evan's: near the best, few tries, not regular), tilted (proportional to (1 + A_same)^-0.5, the
-    propensity of every queued entry logged; 11-02) and plugin models.  A scorer gets the option rows and
+    uniform, rule (Evan's: near the best, few tries, not regular), tilted (proportional to (1 + A_same)^-0.5, x
+    exp(-gap / tags.gap_tau) for moves that set it, the propensity of every queued entry logged; 11-02) and plugin
+    models.  A scorer gets the option rows and
     returns sampled utilities (Thompson draws or a weighted race), so exploration lives in the scorer; it may instead
     return (utilities, settings): settings[i] = {stage: {param: value}} for option i, chosen from `open_space(chain)`
     (the planner as optimizer), used by every application of the unit; else the chain draws per application.  ctx carries the
@@ -112,7 +124,8 @@ CREATE INDEX IF NOT EXISTS worker_seen ON worker(status, last_seen);
 # change creates them (~0.45 s on that copy, under the write lock).
 DEFAULT = dict(weight={'default': 1.0}, moves={}, policies=['rule', 'uniform'], frozen=[], window=2.0e-3, pool=8, dedupe=6, shape=0,
                exclude=['G', 'D', 'S'], unit_cpu=30.0, recent_h=2.0, fq_timeout=300, stop=None, parents=None,
-               batch=64, draws=8, batch_per_n=8, batch_age=300.0, batch_gap=10.0, admit_window=None)
+               batch=64, draws=8, batch_per_n=8, batch_age=300.0, batch_gap=10.0, admit_window=None,
+               pool_cross=None, relax_cross=False)
 STOP_EVERY = 60.0                               # s between checks of a campaign's stop rule
 LEASE = 10.0                                   # x unit_cpu (min 600 s): past it, a running unit's worker is lost
 STALE = 300.0                                  # s: a worker not seen for this long counts as down
@@ -241,11 +254,20 @@ def load(spec):
             conds = m.get('conds')
             if conds is not None and (not conds or set(conds) - set(e['policies'])):
                 raise ValueError(f'{path}: move {name}: conds must name policies')
+            tau = (m.get('tags') or {}).get('gap_tau')
+            if tau is not None and (isinstance(tau, bool) or not isinstance(tau, (int, float)) or not tau > 0
+                                    or not math.isfinite(tau)):
+                raise ValueError(f'{path}: move {name}: tags.gap_tau must be a number > 0 (or absent / null)')
             moves[name] = dict(chain=m['chain'], dn=dn, dnf=_dn_fn(dn), once=bool(m.get('once', False)), source=src,
                                admit=m.get('admit', 'better'), requires=req, conds=conds, variants=m.get('variants'),
                                relax=bool(m.get('relax', False)), tags=m.get('tags', {}),
                                relaxed_out=m['chain'].split('|')[-1].strip().startswith('relax.'))
         w = {k if k == 'default' else int(k): float(v) for k, v in (e['weight'] or {}).items()}
+        pc = e['pool_cross']
+        if pc is not None and (isinstance(pc, bool) or not isinstance(pc, int) or pc < 1):
+            raise ValueError(f'{path}: pool_cross must be a positive integer or null')
+        if not isinstance(e['relax_cross'], bool):
+            raise ValueError(f'{path}: relax_cross must be true or false')
         for k in ('window', 'unit_cpu', 'recent_h', 'fq_timeout'):
             e[k] = float(e[k])
         _CFG[key] = dict(e, name=d['goal'], budget_cpu_h=float(d['budget_cpu_h']), path=path, ns=ns, moves=moves, weight=w,
@@ -301,8 +323,10 @@ def _relaxed(st, ids):
     return a | b
 
 
-def add(db, spec):
-    """register a campaign: start pools per condition, known sides, condition bests"""
+def add(db, spec, top_up=False):
+    """register a campaign: start pools per condition, known sides, condition bests.  Re-adding gives pools only to
+    new parent n; top_up: redo the pool query at every parent n and insert what is missing (existing parent rows,
+    nbest and known are never overwritten).  Pool size: `pool` at target n, `pool_cross` (if set) at the others"""
     from . import families as F
     cfg = load(spec); name = cfg['name']
     old = db.execute('SELECT 1 FROM campaign WHERE name=?', (name,)).fetchone() is not None
@@ -327,10 +351,12 @@ def add(db, spec):
                                            f"AND {FEAS}", ids):
                 if n in pn and n not in have:
                     rows.append((n, i, s, fam))
+        T = set(cfg['ns'])
         for n in ([] if cfg['parents'] else parent_ns(cfg)):
-            if n < 2 or n in have:                  # an edited campaign file: only the new parent n get pools
+            if n < 2 or (n in have and not top_up):  # an edited campaign file: only the new parent n get pools
                 continue
-            for i, s, _, fam in F.near(st, n, kgrid(n) - 1e-9, cfg['exclude'], cfg['pool'], dedupe=cfg['dedupe'],
+            k = cfg['pool'] if n in T or cfg['pool_cross'] is None else cfg['pool_cross']
+            for i, s, _, fam in F.near(st, n, kgrid(n) - 1e-9, cfg['exclude'], k, dedupe=cfg['dedupe'],
                                        shape=cfg['shape'],
                                        window=cfg['window'] * math.sqrt(n)):
                 rows.append((n, i, s, fam))
@@ -348,12 +374,17 @@ def add(db, spec):
         db.execute('INSERT INTO campaign VALUES (?,?,?,?,?,?,?)', (name, cfg['path'], cfg['budget_cpu_h'], cfg['unit_cpu'], 'active', t0, t0))
     db.executemany('INSERT OR IGNORE INTO known VALUES (?,?,?)', [(name, n, s) for n, s in known.items()])
     ns = sorted(set(cfg['ns']) | set(parent_ns(cfg)))
+    new = {}
     for cond in cfg['policies']:
+        c0 = db.total_changes
         db.executemany('INSERT OR IGNORE INTO parent VALUES (?,?,?,?,?,?,?,0,?,NULL)',
                        [(name, cond, i, n, s, fam, ts(added[i]), int(i in rel)) for n, i, s, fam in rows])
+        new[cond] = db.total_changes - c0
         db.executemany('INSERT OR IGNORE INTO nbest VALUES (?,?,?,?,?,?)',
                        [(name, cond, n, known[n], known[n], ts(since[n]) if n in since else None) for n in ns if n in known])
     db.execute('COMMIT')
+    if top_up:
+        return cfg, len(rows), new
     return cfg, len(rows)
 
 
@@ -427,13 +458,16 @@ def _same_kind(db, cfg, pids):
 
 @scorer('tilted')
 def _tilted(opts, ctx, rng):
-    """proportional sampling without replacement, propensities logged (11-02).  w = gap term (flat) x (1 + A_same)^-0.5
+    """proportional sampling without replacement, propensities logged (11-02).  w = gap term x (1 + A_same)^-0.5
     (A_same: discounted same-kind claims on the parent and its ancestors, _same_kind) x tags.w (default 1) x w(n); a move with tags.share
     (e.g. a relax-only noise floor) gets that share of the total.  The ranking is an exponential race u = w / Exp(1)
     (Gumbel-top-k: Plackett-Luce).  The refill's selection rules (one entry per parent, batch_per_n per parent n, batch)
     are applied here as _fill applies them, so every queued entry carries its propensity: _w / _den = P(chosen next |
     the entries before it), _den = sum of w over the options still eligible then; also _W (sum over every option),
-    _k (queue position), _rank (race rank), _refill, _A, _kind.  Needs draws: 1"""
+    _k (queue position), _rank (race rank), _refill, _A, _kind.  Needs draws: 1.
+    Gap term (11-16): g = exp(-gap / tags.gap_tau) for a non-relax move that sets gap_tau (gap = the option's score gap
+    to the condition's best at the parent n), applied before the share normalisation and logged as _g; flat (1, not
+    logged) otherwise"""
     cfg = ctx['cfg']
     if int(cfg['draws']) != 1 or ctx['draws'] != 1:
         raise ValueError('tilted: set draws: 1 (one ranking per refill)')
@@ -442,6 +476,11 @@ def _tilted(opts, ctx, rng):
     kinds = [_kind(cfg, o['move']) for o in opts]
     a = np.array([A[o['pid']].get(k, 0.0) for o, k in zip(opts, kinds)])
     ws = (1.0 + a) ** -TILT_P * np.array([float((o['tags'] or {}).get('w', 1.0)) for o in opts])   # tags.w: a fixed move weight
+    tau = [None if cfg['moves'].get(o['move'], {}).get('relax') else (o['tags'] or {}).get('gap_tau') for o in opts]
+    g = None
+    if any(t is not None for t in tau):              # tags.gap_tau: weight falls with the parent's gap (else flat)
+        g = np.array([1.0 if t is None else math.exp(-float(o['gap']) / float(t)) for o, t in zip(opts, tau)])
+        ws = ws * g
     wn = np.array([weight(cfg, o['n']) for o in opts])
     sh = np.array([float((o['tags'] or {}).get('share', 0.0)) for o in opts])
     if (sh > 0).any() and (sh == 0).any():           # shared moves: their total is share x the whole
@@ -469,6 +508,8 @@ def _tilted(opts, ctx, rng):
             continue
         out[j] = dict(_w=float(wf[j]), _den=float(rem), _W=W, _k=len(used), _rank=r, _refill=rid,
                       _A=round(float(a[j]), 4), _kind=kinds[j])
+        if tau[j] is not None:
+            out[j]['_g'] = round(float(g[j]), 6)
         used.add(o['pid']); per_n[o['n0']] = per_n.get(o['n0'], 0) + 1
         drop(byp[o['pid']])
         if per_n[o['n0']] >= cap:
@@ -553,6 +594,8 @@ def options(db, cfg, cond, now):
     req = {m: v['requires'] for m, v in cfg['moves'].items() if v.get('requires')}
     if req:
         from . import features as FT                   # per-move parent filter (11-02): cached per store packing
+    cross = [m for m, v in cfg['moves'].items() if m not in relax and not v['source'] and (not v['conds'] or cond in v['conds'])]
+    xok = {}                                           # relax_cross: parent n -> some cross move maps it to an eligible target
     out = []
     for pid, n0, s, fam, t_in, fresh, relaxed in db.execute(
             'SELECT pid, n, s, fam, t_in, fresh, relaxed FROM parent WHERE campaign=? AND cond=?', (name, cond)):
@@ -565,7 +608,12 @@ def options(db, cfg, cond, now):
         for m in mvs:
             v = cfg['moves'][m]; n = n0 + v['dnf'](n0)
             if n not in ok or not ok[n]:
-                continue
+                if not (cfg['relax_cross'] and v['relax'] and n0 not in ok):
+                    continue
+                if n0 not in xok:
+                    xok[n0] = any(ok.get(n0 + cfg['moves'][c]['dnf'](n0), False) for c in cross)
+                if not xok[n0]:
+                    continue
             t, w = tries.get((pid, m), (0, 0))
             if v['once'] and t:
                 continue
@@ -997,7 +1045,8 @@ def run_unit(u):
                     children.append((cid, n, s1, fam))
             # a win is a new best of the condition at the target n, for every move (Evan 10-27: within and across n alike;
             # below the parent is not a win: a drop child always is, and the scorer models new bests)
-            apps.append(dict(s=s1, cpu=round(c, 2), win=int(below(s1, bn))))
+            apps.append(dict(s=s1, cpu=round(c, 2), win=int(below(s1, bn) and n in cfg['ns'])))   # a relax_cross unit
+            #                                            at a non-target n: no wins (the score counts targets only)
             if mv['once'] or cpu() - c0 > cfg['unit_cpu'] - (c if apps else 0) * 0.5:
                 break
             if len(apps) >= FAIL_RUN and all(a['s'] is None for a in apps[-FAIL_RUN:]):
@@ -1074,7 +1123,7 @@ def record(db, u, res, cpu_s, wall, now=None):
     name, cond, cfg = u['campaign'], u['cond'], u['cfg']
     mv = cfg['moves'][u['move']]
     apps = res.get('apps', [])
-    wins = sum(a['win'] for a in apps)
+    wins = sum(a['win'] for a in apps) if u['n'] in cfg['ns'] else 0   # relax_cross units at a non-target n: no wins
     db.execute('BEGIN IMMEDIATE')
     try:
         if apps and u['pid'] is not None:
@@ -1101,7 +1150,7 @@ def record(db, u, res, cpu_s, wall, now=None):
                 if r is None:
                     db.execute('INSERT INTO nbest VALUES (?,?,?,?,?,?)', (name, c, n, s, s, now))
                 elif below(s, r[0]):
-                    gain += (r[0] - s) / math.sqrt(n) if c == cond else 0.0
+                    gain += (r[0] - s) / math.sqrt(n) if c == cond and n in cfg['ns'] else 0.0   # targets only
                     db.execute('UPDATE nbest SET s=?, t=? WHERE campaign=? AND cond=? AND n=?', (s, now, name, c, n))
                     drop_queued(db, name, c, n)
                     db.execute('INSERT OR REPLACE INTO ctl VALUES (?,?)', (f'due:{name}:{c}', str(time.time())))
@@ -1167,6 +1216,8 @@ def report(db, name):
     if not r:
         return f'no campaign {name}'
     med = lambda xs: sorted(xs)[len(xs) // 2] if xs else float('nan')
+    cfg = load(r[0]) if os.path.exists(r[0]) else {}
+    T = set(cfg.get('ns') or [])                       # score: targets only (relax_cross moves bests at parent n too)
     out = [f'# campaign {name} ({r[4]}): budget {r[1]} CPU-h, units {r[2]:.0f} CPU-s, start '
            f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(r[3]))}', '',
            '| condition | units | apps | CPU-h | n moved | score gain | score / CPU-h | parents (new) |',
@@ -1175,6 +1226,7 @@ def report(db, name):
         U = db.execute('SELECT COUNT(*), COALESCE(SUM(apps), 0), COALESCE(SUM(cpu), 0) / 3600 FROM unit WHERE campaign=? AND '
                        'cond=? AND cpu IS NOT NULL', (name, cond)).fetchone()
         M = db.execute('SELECT n, s0, s FROM nbest WHERE campaign=? AND cond=? AND s < s0 * (1 - 1e-10)', (name, cond)).fetchall()
+        M = [x for x in M if not T or x[0] in T]
         g = sum((a - b) / math.sqrt(n) for n, a, b in M)
         P = db.execute('SELECT COUNT(*), SUM(fresh) FROM parent WHERE campaign=? AND cond=?', (name, cond)).fetchone()
         out.append(f'| {cond} | {U[0]} | {U[1]} | {U[2]:.2f} | {len(M)} | {g:.3e} | {g / max(U[2], 1e-9):.2e} | {P[0]} ({P[1] or 0}) |')
@@ -1191,7 +1243,6 @@ def report(db, name):
     out += ['', f'units {S[0]}: errors {S[1] or 0}, lost {S[2] or 0}, empty {S[3] or 0}; claim + record median {1000 * med(C):.1f} ms']
     if W[0]:
         out.append(f'workers {W[3]}: utilization {W[1] / W[0]:.0%} (unit CPU / worker wall, all campaigns), idle {W[2] / 3600:.2f} h')
-    cfg = load(r[0]) if os.path.exists(r[0]) else {}
     z = stop_state(db, cfg) if cfg.get('stop') else None
     if z:
         d = db.execute('SELECT value FROM ctl WHERE key=?', (f'stop:{name}',)).fetchone()
@@ -1199,7 +1250,8 @@ def report(db, name):
         out.append(f"stop rule {a} vs {b}: P({a} rate > {b} rate) = {z['p']:.3f}; improvements {z['k']}, CPU-h {z['h']}"
                    + (f"; STOPPED at {time.strftime('%H:%M', time.localtime(json.loads(d[0])['t']))}" if d else ''))
     moved = db.execute('SELECT cond, n, s0, s FROM nbest WHERE campaign=? AND s < s0 * (1 - 1e-10) ORDER BY n, cond', (name,)).fetchall()
-    out += ['', 'moved:'] + [f'  {c} {n}: {a:.9f} -> {b:.9f} ({(a - b) / math.sqrt(n):.2e})' for c, n, a, b in moved]
+    out += ['', 'moved:'] + [f'  {c} {n}: {a:.9f} -> {b:.9f} ({(a - b) / math.sqrt(n):.2e})' + ('' if not T or n in T else ' (parent n)')
+                             for c, n, a, b in moved]
     return '\n'.join(out)
 
 
@@ -1217,6 +1269,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog='pk.events', description=__doc__.split('\n')[0])
     sp = ap.add_subparsers(dest='cmd', required=True)
     p = sp.add_parser('add'); p.add_argument('campaign')
+    p.add_argument('--top-up', action='store_true', help='also add missing start-pool packings at existing parent n')
     p = sp.add_parser('work'); p.add_argument('--max-idle', type=float)
     p.add_argument('--max-units', type=int, help='for the pool: run this many units, exit 75 if there was nothing to do')
     p.add_argument('--campaign', help='claim from this campaign only')
@@ -1227,7 +1280,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     from . import stages  # noqa: F401  (loads plugins: their stages and scorers)
     db = connect()
-    if a.cmd == 'add':
+    if a.cmd == 'add' and a.top_up:
+        cfg, k, new = add(db, a.campaign, top_up=True)
+        print(f"{cfg['name']}: top-up, {k} pool packings found; parent rows added: "
+              + ', '.join(f'{c} {v}' for c, v in new.items()))
+    elif a.cmd == 'add':
         cfg, k = add(db, a.campaign)
         print(f"{cfg['name']}: {len(cfg['ns'])} targets, {len(cfg['moves'])} moves, policies {cfg['policies']}, "
               f"{k} new start parents per condition, budget {cfg['budget_cpu_h']} CPU-h")
