@@ -226,6 +226,24 @@ def main():
     assert dict(db.execute("SELECT name, prio FROM campaign WHERE name IN ('hi', 'no', 'lo')")) == dict(hi=0, no=1, lo=2)
     ls_ = {l.split()[0]: l.split()[1] for l in t('ls').splitlines()[1:-1]}
     assert (ls_['idle'], ls_['bad'], ls_['tick'], ls_['urgent']) == ('low', 'normal', 'high', 'now'), ls_
+    # 11-17 campaign caps: --run N holds that campaign at N running units and gives the other slots to the next campaign;
+    # --pending M keeps the newest M pending units at add; both survive a later add, show in ls, and 'none' removes them
+    t('limit', '0')
+    for i in range(6):
+        t('add', 'capped', '--', 'bash', '-c', f'echo {i} >> {ENV["PK_TASKS"]}/capped.out; sleep 2')
+    t('add', 'other', '--prio', 'low', '--', 'sleep', '2')
+    assert t('cap', 'capped', '--run', '2', '--pending', '4').strip() == 'capped: run 2, pending 4'
+    t('add', 'capped', '--', 'bash', '-c', f'echo 6 >> {ENV["PK_TASKS"]}/capped.out; sleep 2')   # 7 pending -> the newest 4
+    assert db.execute("SELECT COUNT(*) FROM unit WHERE campaign='capped' AND state='pending'").fetchone()[0] == 4
+    assert 'dropped the 3 oldest pending units' in open(os.path.join(ENV['PK_TASKS'], 'capped', 'log')).read()
+    assert 'cap run 2 pending 4' in [l for l in t('ls').splitlines() if l.startswith('capped')][0]
+    t('limit', '4'); time.sleep(1)
+    assert running('capped') == 2 and running('other') == 1, (running('capped'), running('other'))   # capped higher prio
+    assert t('wait', 'capped').strip().endswith('done')
+    assert sorted(int(x) for x in open(ENV["PK_TASKS"] + "/capped.out").read().split()) == [3, 4, 5, 6]
+    assert db.execute("SELECT max_run, max_pending FROM campaign WHERE name='capped'").fetchone() == (2, 4)
+    assert t('cap', 'capped', '--run', 'none').strip() == 'capped: run unlimited, pending 4'
+    t('wait', 'other')
     print('tasks: ok')
 
 

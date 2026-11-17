@@ -15,6 +15,7 @@ a new high-priority campaign takes each slot as a unit ends.
   python3 pk/tasks.py cancel CAMPAIGN [--kill]             drop what is pending; --kill also ends running units
   python3 pk/tasks.py resume CAMPAIGN                      after a failure pause
   python3 pk/tasks.py limit [N]                            slots (default 16); `limit 0` drains for timing runs
+  python3 pk/tasks.py cap CAMPAIGN [--run N] [--pending M]  per-campaign caps ('none' removes one; shown in ls)
 
 Rules.  A unit starts while running units + outside load < limit.  Outside load = runnable threads (/proc/loadavg)
 minus running units and NOISE, smoothed: renders, long `jobs.py start` runs and everything else make the pool start fewer units.
@@ -23,6 +24,10 @@ over the limit and the outside load, up to `limit` running `now` units of their 
 runs over the limit until other units end, and every other unit still waits for running units (`now` ones included) +
 outside load < limit.  A `now` repeat campaign without pending units takes at most one such extra slot (more only
 within the limit).  `limit 0` holds `now` units too (a drained pool stays drained for timing runs).
+Campaign caps (11-17): `--run N` = at most N running units of that campaign (default unlimited; the slots it leaves go
+to the next campaign); `--pending M` = at most M pending units: an `add` beyond it drops the oldest pending units (a
+line in runs/tasks/<campaign>/log says how many), so a producer that queues faster than its cap lets run keeps only
+its newest work.  Both are stored on the campaign row and survive later `add` / `repeat` calls.
 Next unit: highest priority, then the campaign with the fewest running units, then fewest finished (equal priorities
 share evenly, also when slots free one at a time).
 A command exits 75 for "nothing to do now": its campaign backs off, and a repeat campaign ends after IDLE_END s of
@@ -65,8 +70,14 @@ def connect():
     db = sqlite3.connect(os.path.join(DIR, 'tasks.sqlite'), timeout=30, isolation_level=None)
     db.execute('PRAGMA journal_mode=WAL'); db.execute('PRAGMA synchronous=NORMAL')
     db.executescript(SCHEMA)
-    if 'every' not in {r[1] for r in db.execute('PRAGMA table_info(campaign)')}:
-        db.execute('ALTER TABLE campaign ADD COLUMN every REAL')
+    cols = {r[1] for r in db.execute('PRAGMA table_info(campaign)')}
+    for c, typ in (('every', 'REAL'), ('max_run', 'INT'), ('max_pending', 'INT')):
+        if c not in cols:
+            try:
+                db.execute(f'ALTER TABLE campaign ADD COLUMN {c} {typ}')
+            except sqlite3.OperationalError as e:      # another process added it first
+                if 'duplicate column' not in str(e):
+                    raise
     return db
 
 
@@ -89,6 +100,7 @@ def _pick(db, now, urgent=False):
         "SELECT name, (SELECT MIN(id) FROM unit WHERE campaign=name AND state='pending') u, repeat, cwd FROM campaign "
         "WHERE status='active' AND next_t<=? AND (u IS NOT NULL OR repeat IS NOT NULL) "
         "AND NOT (every IS NOT NULL AND EXISTS (SELECT 1 FROM unit WHERE campaign=name AND state='running')) "   # --every: one at a time, even when a unit hangs past the interval
+        "AND (max_run IS NULL OR (SELECT COUNT(*) FROM unit WHERE campaign=name AND state='running') < max_run) "   # cap --run
         + (f"AND prio<={PRIO['now']} AND (u IS NOT NULL OR NOT EXISTS (SELECT 1 FROM unit WHERE campaign=name AND state='running')) "
            if urgent else "") +
         "ORDER BY prio, "
@@ -265,7 +277,16 @@ def add(name, cmds, prio='normal', cwd=None):
     _campaign(db, name, prio, cwd)
     db.executemany("INSERT INTO unit(campaign, cmd, cwd, state) VALUES (?,?,?,'pending')",
                    [(name, json.dumps(c), cwd) for c in cmds])
+    mp = db.execute('SELECT max_pending FROM campaign WHERE name=?', (name,)).fetchone()[0]
+    drop = 0
+    if mp is not None:                               # cap --pending: keep the newest mp pending units
+        drop = db.execute("DELETE FROM unit WHERE id IN (SELECT id FROM unit WHERE campaign=? AND state='pending' "
+                          "ORDER BY id DESC LIMIT -1 OFFSET ?)", (name, int(mp))).rowcount
     db.execute('COMMIT')
+    if drop:
+        os.makedirs(os.path.join(DIR, name), exist_ok=True)
+        with open(os.path.join(DIR, name, 'log'), 'a') as o:
+            o.write(f"tasks {time.strftime('%Y-%m-%dT%H:%M:%S')}: cap --pending {mp}: dropped the {drop} oldest pending units\n")
     if db.execute("SELECT 1 FROM campaign WHERE name=? AND status='paused'", (name,)).fetchone():
         print(f'tasks: campaign {name} is paused by failures; units wait until `tasks.py resume {name}`', file=sys.stderr, flush=True)
     ensure_dispatcher()
@@ -303,9 +324,21 @@ def cancel(name, kill=False):
                 pass
 
 
+def cap(name, run=False, pending=False):
+    """set a campaign's caps (False: leave as is, None: remove, int: set) -> (max_run, max_pending)"""
+    db = connect()
+    if not db.execute('SELECT 1 FROM campaign WHERE name=?', (name,)).fetchone():
+        sys.exit(f'no campaign {name}')
+    for col, v in (('max_run', run), ('max_pending', pending)):
+        if v is not False:
+            assert v is None or v >= 0, v
+            db.execute(f'UPDATE campaign SET {col}=? WHERE name=?', (v, name))
+    return db.execute('SELECT max_run, max_pending FROM campaign WHERE name=?', (name,)).fetchone()
+
+
 def ls(show_done=5):
     db = connect()
-    rows = db.execute("SELECT name, prio, status, note, units, fails, cpu, wall, max_wall, repeat IS NOT NULL, budget_h, "
+    rows = db.execute("SELECT name, prio, status, note, units, fails, cpu, wall, max_wall, repeat IS NOT NULL, budget_h, max_run, max_pending, "
                       "(SELECT COUNT(*) FROM unit u WHERE u.campaign=c.name AND state='running'), "
                       "(SELECT ?-MIN(t0) FROM unit u WHERE u.campaign=c.name AND state='running'), "
                       "(SELECT COUNT(*) FROM unit u WHERE u.campaign=c.name AND state='pending') FROM campaign c "
@@ -319,8 +352,11 @@ def ls(show_done=5):
         ended += r[2] == 'done'
         if r[2] == 'done' and ended > show_done:
             continue
+        mr, mp = r[11], r[12]; r = r[:11] + r[13:]          # caps; then the columns as before
         n = r[4] + r[5]
         budget = f' of {r[10]:g}' if r[10] else ''
+        if mr is not None or mp is not None:
+            budget += '  cap' + (f' run {mr}' if mr is not None else '') + (f' pending {mp}' if mp is not None else '')
         flag = f'  LONG UNIT {r[12]:.0f} s' if (r[12] or 0) > 600 else ''        # a unit running now (max s: all time)
         print(f'{r[0]:24s} {names.get(r[1], str(r[1])):6s} {r[2]:9s} {r[11]:4d} {"repeat" if r[9] else r[13]:>6} {r[4]:7d} {r[5]:5d} '
               f'{r[6] / 3600:8.2f} {r[7] / max(n, 1):7.1f} {r[8]:6.0f}{budget}{flag}{"  " + r[3] if r[3] else ""}')
@@ -518,6 +554,9 @@ def main():
     p = sp.add_parser('cancel'); p.add_argument('name'); p.add_argument('--kill', action='store_true')
     p = sp.add_parser('resume'); p.add_argument('name')
     p = sp.add_parser('limit'); p.add_argument('n', nargs='?', type=int)
+    capv = lambda x: None if x == 'none' else int(x)
+    p = sp.add_parser('cap'); p.add_argument('name'); p.add_argument('--run', type=capv, default=False)
+    p.add_argument('--pending', type=capv, default=False)
     sp.add_parser('_dispatch'); sp.add_parser('up')
     p = sp.add_parser('_call'); p.add_argument('path')
     a = ap.parse_args(raw[:cut])
@@ -546,6 +585,9 @@ def main():
         sys.exit(_call(a.path))
     elif a.cmd == 'up':                          # after a reboot: resume what is active
         connect(); ensure_dispatcher()
+    elif a.cmd == 'cap':
+        mr, mp = cap(a.name, a.run, a.pending)
+        print(f"{a.name}: run {'unlimited' if mr is None else mr}, pending {'unlimited' if mp is None else mp}")
     elif a.cmd == 'limit':
         db = connect()
         if a.n is not None:
