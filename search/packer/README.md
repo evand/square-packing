@@ -1,7 +1,7 @@
 # packer: searching for square packings
 
 Packings of n unit squares in the smallest square, by search; results go through the store and, for records, through
-`candidate.py` and `SUBMITTING.md`.  How it works: `DESIGN.md`.  What we have learned, with evidence: `CLAIMS.md`.
+`candidate.py` and `SUBMITTING.md`.  How it works: `DESIGN.md`.  What we had learned to 10-29, with evidence: `CLAIMS.md` (frozen 11-17; newer verdicts are kept privately).
 History (the lab log to 10-24): `archive/PACKER-2026-10.md`.
 
 ## Run something

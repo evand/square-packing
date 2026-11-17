@@ -128,7 +128,7 @@ A new move is a lab stage plus `pk.py try`:
    features (`pk/features.py`) qualify; campaign moves take `requires:` too.  `constrain.best` continues a chain from
    its best packing so far (keep-if-better cycles in one application).
 3. If it earns a place, name its chain as a move in a campaign (`admit: window` per move there too), set
-   `status='default'` and the evidence; steering results go into `CLAIMS.md`.  `pk.py stages [--md] [--status lab]`
+   `status='default'` and the evidence; steering results go into the plugin's results register (`CLAIMS.md` is frozen since 11-17).  `pk.py stages [--md] [--status lab]`
    is the move registry: registry fields joined with the move log's use of every stage.
 
 Scripts that are not stages log through one call, `Store.record(parent, move, params, child, cpu_s, run=)` (or

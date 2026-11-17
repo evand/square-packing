@@ -1,5 +1,8 @@
 # Claims register (packer)
 
+**Frozen as of 2026-11-17** (last edited 10-29).  Kept because goal and run files cite its IDs; newer experiment
+verdicts live in the private results register of the plugin repo.  Do not add or update entries here.
+
 Started 2026-10-11.  One line per strategy-steering claim, so TODO / goal files cite an ID instead of restating a number.
 Evidence names like "PACKER X" point into `archive/PACKER-2026-10.md`; files deleted 10-24 (REVIEW, NEEDS, handoffs,
 scripts) are in git tag `pre-arch-2026-10`.  Goal priors read from here.  Fields: claim | definition / scope | evidence (path, query) | events, replicates |

@@ -85,7 +85,7 @@ def main():
     p = sp.add_parser('relink', help='backfill parent links from <dir>/parents.json (pk/sources.relink)'); p.add_argument('dirs', nargs='+'); p.add_argument('--source')
     p = sp.add_parser('import-run'); p.add_argument('runs', nargs='+'); p.add_argument('--below', type=float)
     p.add_argument('--below-k', action='store_true', help='only entries below ceil(sqrt n)')
-    p = sp.add_parser('import-finals', help='battery / corpus finals with a certified / weak verdict -> packing table'); p.add_argument('--n', type=int, default=110)
+    p = sp.add_parser('import-finals', help='finals of the old battery / corpus runs (runs/battery, runs/corpus; modules archived) with a certified / weak verdict -> packing table'); p.add_argument('--n', type=int, default=110)
     p = sp.add_parser('frontier'); p.add_argument('ns', nargs='*', type=int); p.add_argument('--lo', type=int, default=1)
     p.add_argument('--hi', type=int, default=10000); p.add_argument('--pending-only', action='store_true')
     p = sp.add_parser('ls'); p.add_argument('n', type=int); p.add_argument('--below', type=float)

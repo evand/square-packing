@@ -24,15 +24,16 @@ a relax call keeps an exact build too).  If the final state is worse, infeasible
 instead and logs a 'keep.best' row; use failed(log), not the rows' info, to decide whether a chain produced something.
 (Why: relax schedules are quenches, not descents; from a feasible start, e.g. an exact cut, round.15c.p5 returned a
 larger side 16 times in 68 on 10-26, up to +0.011.)
-Evaluate a chain with ../trial.py (suite tail + baseline), never on its raw output (CLAUDE.md rule).
+Evaluate a chain with a relax tail against a paired baseline (`pk.py try`, campaigns), never on its raw output (the
+old suite runner trial.py is in archive/2026-11/).
 
 TODO (10-22, see TODO.md): loops (repeat / accept combinators for ruin-and-recreate and basin hopping); explore.py,
 chain.py and hop.py still wire their stages by hand.
 
-Plugins (10-23): stages, placers and trial suites can live outside this repo.  Every directory on PK_PLUGINS (os.pathsep
+Plugins (10-23): stages and placers can live outside this repo.  Every directory on PK_PLUGINS (os.pathsep
 separated; default: the sibling checkout ../plugins/packer when it exists, set PK_PLUGINS= to disable) is put on
 sys.path and its pk_plugin.py imported before the registries are adapted; a plugin registers with @stage, @pk.fill.placer
-or pk.moves as usual.  PLUGINS lists the loaded plugin modules (trial.py reads their TRIAL_SUITES).
+or pk.moves as usual.  PLUGINS lists the loaded plugin modules.
 """
 from __future__ import annotations
 import ast, math, os, random, re, resource, subprocess, tempfile, time
@@ -331,7 +332,7 @@ def _register_adapters():
     for p in FL.PLACERS: _recreate(p)
     for s in SCHEDULES: _relax(s)
     for m in MV.MOVES:
-        if m != 'cross':                                   # needs mates chosen by the caller (battery)
+        if m != 'cross':                                   # needs mates chosen by the caller
             _perturb(m)
 
 

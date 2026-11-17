@@ -38,7 +38,7 @@ def check(name):
     if f.kind == 'gen':
         st0 = None
         if any(v is None for v in f.space.values()):
-            return 'skip'                                  # required inputs (gen.file's path; covered by trial.py)
+            return 'skip'                                  # required inputs (gen.file's path)
     elif f.kind in ('perturb',):
         st0 = filled()
     elif f.kind in ('shrink', 'grow') and name not in TEST_STARTS:  # n-changing: a released, filled start; ctx n moves
