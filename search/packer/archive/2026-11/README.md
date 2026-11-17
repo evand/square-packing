@@ -14,3 +14,4 @@ archive path and expect to fix its imports.
 | batch | date | what moved |
 |---|---|---|
 | B1 | 2026-11-17 | `deprecated/` (`benchkit.py`, README), `img2packing.py`, `import_ext.py`, `ipenv.sh`, `mkcert.py`, `relax.py`, `site2txt.py`, `txt2site.py`, `core/{altshape,bend174,stripslack}.py`, `landscape/{export.py,mapenv.sh,mock_template.html}`, `analysis/same_minimum.py` |
+| B4 | 2026-11-17 | `census_exact.py`, `fqreplay.py`, `nlpdesc.py`, `trial.py`, `landscape/{forces,mapdata,maps,render}.py`, `pk/{battery,bridging,corpus,effort,parents,rediscovery,screen,umbrella}.py`, `shove/{fill_resolve,island}.py`.  Kept: `core/coremap.py` (`pk/ident.py` imports `D4` from it) and `triangle1000.py` (the documented poster command) |

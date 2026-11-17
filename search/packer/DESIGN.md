@@ -151,7 +151,7 @@ the pre-push hook enforces the names (`CLAUDE.md`, Public / private).
 
 - Event loop: lineage credit for sources (a build is paid when a later move descends from it); closure credit (a
   packing at (n, s) is also worth its drop closure at every n' < n); walks (`explore.py`) and screened constructions
-  (`pk/screen.py`) as sources; store imports (public drops) as events; above-grid parents / children at grid-only
+  (`pk/screen.py`, archived 11-17: `archive/2026-11/pk/screen.py`) as sources; store imports (public drops) as events; above-grid parents / children at grid-only
   targets (today pools and children stop at s < k; Evan 10-27: later); a per-campaign intercept learned online if
   decisions across moves / sources need calibrated totals (scorer totals were off x2-6 per run; ranking within a run
   is unaffected); claim cost ~40 ms per pop plus one ~4 s refill per batch or per new condition best (coalesced, >= 10 s apart) at ~260k options (10-29); partial refills (rescore only the n a new best touches, under the batch's stored draws so utilities stay comparable) when the pool grows ~5x;
@@ -160,4 +160,5 @@ the pre-push hook enforces the names (`CLAUDE.md`, Public / private).
 - Closures as store hooks (drop-one and exact L-add derived packings queued when a new best enters).
 - Paring: `mcmin.py` (file I/O and moves into `pk/`), then the slp-era engine it imports (`slp*`, `inc`, `rigid`,
   `movegen`, `ftmc`) and the Rust `packer` binary modes; `explore.py` into a `walk` stage; the evaluation modules
-  (`pk/battery`, `corpus`, `eventbench`, `benchkit`, `crossing`, `refset`, ...) into one; `trial.py` folded into campaigns.
+  (`pk/eventbench`, `crossing`, `refset`, ...) into one; `battery`, `corpus`, `benchkit` and `trial.py` are archived
+  (11-17, `archive/2026-11/`), trials are campaigns.
