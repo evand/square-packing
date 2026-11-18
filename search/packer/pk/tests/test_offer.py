@@ -1,0 +1,207 @@
+"""pk/offer.py on temp stores (no fq, no pool): feasibility and count gates write nothing under every admit mode,
+the admit rules at and around the win tolerance, provenance and tags read back, repeats backfill a missing parent,
+the move-log row, load by id / best:N / file / .npy, ro() following PK_STORE, and file mode (Sink) + replay matching
+direct offers row for row.
+
+  python3 pk/tests/test_offer.py
+"""
+import json, math, os, sqlite3, subprocess, sys, tempfile
+import numpy as np
+D = tempfile.mkdtemp(prefix='pkoffer_')
+os.environ['PK_STORE'] = os.path.join(D, 'store.sqlite')                  # before pk.store is imported
+os.environ['PK_EVENTS'] = os.path.join(D, 'events.sqlite')               # pk.events is imported by pk.offer
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+sys.path.insert(0, ROOT)
+from pk import offer as O
+from pk.packing import Packing
+from pk.store import Store
+
+N = 4
+
+
+def grid(s, dx=0.0):
+    """2 x 2 upright unit squares in the corners of side s (feasible for s >= 2); dx moves one square (a distinct
+    packing at the same side)"""
+    c = (0.5, s - 0.5)
+    sq = np.array([(x, y, 0.0) for x in c for y in c]); sq[0, 0] += dx
+    return Packing(s, sq)
+
+
+def rows(path):
+    db = sqlite3.connect(path)
+    try:
+        return db.execute('SELECT count(*) FROM packing').fetchone()[0] + db.execute('SELECT count(*) FROM sighting').fetchone()[0]
+    finally:
+        db.close()
+
+
+def fresh(name):
+    p = os.path.join(D, name + '.sqlite'); st = Store(p); st.close(); return p
+
+
+def test_gates():
+    path = fresh('gates'); st = Store(path)
+    par, _ = st.add(grid(2.5), 'seed'); st.close()
+    base = rows(path)
+    for admit, kw in (('best', {}), ('parent', {}), ('window', dict(window=1.0)), ('any', {})):
+        st = Store(path)
+        o = O.offer(grid(1.5), source='run:t', parent=par, admit=admit, store=st, **kw)       # overlapping
+        assert not o.written and o.why == 'infeasible' and o.pen > O.FEAS and o.id is None, o
+        o = O.offer(grid(2.1), source='run:t', parent=par, admit=admit, n=N + 1, store=st, **kw)   # wrong count
+        assert not o.written and o.why == 'count', o
+        st.close()
+        assert rows(path) == base, admit
+    assert O.feasible(grid(2.0)) and not O.feasible(grid(1.99))
+    print('gates ok')
+
+
+def test_best_any_and_provenance():
+    path = fresh('best'); st = Store(path)
+    par, _ = st.add(grid(2.5), 'seed')
+    o = O.offer(grid(2.2), source='run:t1', parent=par, ref='r1', tags=('a', 'b'), move='m.x', params=dict(k=1), cpu=1.5,
+                store=st)
+    assert o.written and o.created and o.why is None and abs(o.gap_best + 0.3) < 1e-12 and abs(o.gap_parent + 0.3) < 1e-12, o
+    r = st.db.execute('SELECT parent, tags, status FROM packing WHERE id=?', (o.id,)).fetchone()
+    assert r['parent'] == par and json.loads(r['tags']) == ['a', 'b'] and r['status'] == o.status == 'raw'
+    g = st.db.execute('SELECT source, ref FROM sighting WHERE packing=?', (o.id,)).fetchall()
+    assert [tuple(x) for x in g] == [('run:t1', 'r1')]
+    e = st.db.execute('SELECT packing, mechanism, params, child, cpu_s, run, best_s FROM expansion').fetchall()
+    assert len(e) == 1 and tuple(e[0])[:2] == (par, 'm.x') and json.loads(e[0]['params']) == dict(k=1)
+    assert e[0]['child'] == o.id and e[0]['cpu_s'] == 1.5 and e[0]['run'] == 't1' and e[0]['best_s'] == 2.2
+    n0 = rows(path)
+    for q in (grid(2.2, dx=1e-4), grid(2.3)):                       # equal (a distinct packing at the same side), worse
+        o = O.offer(q, source='run:t1', store=st)
+        assert not o.written and o.why == 'not better' and o.gap_best >= 0, o
+    assert rows(path) == n0
+    o = O.offer(grid(2.3), source='run:t1', admit='any', store=st)
+    assert o.written and o.created and abs(o.gap_best - 0.1) < 1e-12
+    st.close()
+    o = O.offer(grid(2.0), source='run:t1', store=None)            # store=None is PK_STORE's store, not this one
+    assert o.written and o.created and O.load(o.id).n == N
+    print('best / any / provenance ok')
+
+
+def test_tolerance():
+    s0 = 20.0                                                     # at s = 20, WIN_RTOL * s = 2e-9 > the hash's 1e-9 side step
+    path = fresh('tol'); st = Store(path)
+    par, _ = st.add(grid(s0), 'seed')
+    for adm in ('best', 'parent'):
+        for f, ok in ((0.5, False), (1.0, False), (2.0, True)):
+            s = s0 * (1 - f * O.WIN_RTOL)
+            o = O.offer(grid(s), source='run:t', parent=par, admit=adm, store=st)
+            assert o.written == ok and (ok or o.why == 'not better'), (adm, f, o)
+            if ok:                                                # undo, so the store best stays s0 for the next case
+                st.db.execute('DELETE FROM sighting WHERE packing=?', (o.id,)); st.db.execute('DELETE FROM packing WHERE id=?', (o.id,))
+                st.db.execute('DELETE FROM expansion'); st.db.commit()
+    o = O.offer(grid(25.0), source='run:t', parent=par, admit='parent', store=st)
+    assert not o.written and abs(o.gap_parent - 5.0) < 1e-12
+    w = 1e-3; lim = s0 + w * math.sqrt(N)                         # window: s < best + window * sqrt(n), the event loop's unit
+    for s, ok in ((lim + 1e-6, False), (lim - 1e-6, True), (s0 + 1e-6, True)):
+        o = O.offer(grid(s), source='run:t', admit='window', window=w, store=st)
+        assert o.written == ok, (s, o)
+    for bad in (dict(admit='parent'), dict(admit='window'), dict(admit='nope')):
+        try:
+            O.offer(grid(19.0), source='run:t', store=st, **bad); raise AssertionError(bad)
+        except ValueError:
+            pass
+    st.close()
+    print('tolerance ok')
+
+
+def test_repeat_backfill():
+    path = fresh('rep'); st = Store(path)
+    par, _ = st.add(grid(2.5), 'seed')
+    pid, _ = st.add(grid(2.2), 'other')                             # stored before, without a parent
+    o = O.offer(grid(2.2), source='run:t', parent=par, admit='any', tags=('x',), store=st)
+    assert o.written and o.created is False and o.id == pid
+    r = st.db.execute('SELECT parent, tags FROM packing WHERE id=?', (pid,)).fetchone()
+    assert r['parent'] == par and json.loads(r['tags']) == ['x']
+    par2, _ = st.add(grid(2.4), 'seed')                             # an existing link is never overwritten
+    O.offer(grid(2.2), source='run:t', parent=par2, admit='any', store=st)
+    assert st.db.execute('SELECT parent FROM packing WHERE id=?', (pid,)).fetchone()[0] == par
+    try:
+        O.offer(grid(2.1), source='run:t', parent=10 ** 9, store=st); raise AssertionError('unknown parent')
+    except ValueError:
+        pass
+    st.close()
+    print('repeat / backfill ok')
+
+
+def test_load_and_ro():
+    st = Store()                                                   # PK_STORE's store
+    a, _ = st.add(grid(2.05), 'seed'); b, _ = st.add(grid(1.8), 'bad')   # b infeasible: never best
+    st.close()
+    db = sqlite3.connect(os.environ['PK_STORE'])
+    want = db.execute("SELECT id FROM packing WHERE n=4 AND status!='infeasible' ORDER BY s LIMIT 1").fetchone()[0]
+    db.close()
+    best = O.load('best:4')
+    assert best.meta['id'] == want and best.s <= 2.05 and best.meta['id'] != b
+    assert O.load(a).meta['id'] == a and O.load(str(a)).meta['id'] == a and O.load(f'id:{a}').meta['id'] == a
+    p = O.load(a); f = os.path.join(D, 'p.txt'); p.write(f)
+    q = O.load(f); assert q.n == N and abs(q.s - p.s) < 1e-12 and np.allclose(q.sq, p.sq)
+    np.save(os.path.join(D, 'p.npy'), p.sq)
+    q = O.load(os.path.join(D, 'p.npy')); assert abs(q.s - p.s) < 1e-12 and np.allclose(q.sq, p.sq)
+    try:
+        O.load('best:7'); raise AssertionError('best:7')
+    except KeyError:
+        pass
+    h = O.ro()
+    assert os.path.samefile(h.db.execute('PRAGMA database_list').fetchone()[2], os.environ['PK_STORE'])
+    try:
+        h.db.execute("UPDATE packing SET tags='[]'"); raise AssertionError('ro wrote')
+    except sqlite3.OperationalError:
+        pass
+    h.close()
+    other = fresh('other')                                         # a new process with another PK_STORE follows it
+    code = 'import sys; sys.path.insert(0, sys.argv[1]); from pk.offer import ro; print(ro().db.execute("PRAGMA database_list").fetchone()[2])'
+    out = subprocess.run([sys.executable, '-c', code, ROOT], env=dict(os.environ, PK_STORE=other), capture_output=True,
+                         text=True, check=True).stdout.strip()
+    assert os.path.samefile(out, other), out
+    print('load / ro ok')
+
+
+def dump(path):
+    db = sqlite3.connect(path)
+    try:
+        P = db.execute('SELECT hash, n, s, parent, tags, status FROM packing ORDER BY hash').fetchall()
+        G = db.execute('SELECT p.hash, g.source, g.ref FROM sighting g JOIN packing p ON p.id = g.packing ORDER BY 1, 2, 3').fetchall()
+        E = db.execute('SELECT mechanism, params, cpu_s, run, best_s, child IS NOT NULL FROM expansion ORDER BY id').fetchall()
+        return P, G, E
+    finally:
+        db.close()
+
+
+def test_sink_replay():
+    seq = [(grid(2.3), {}), (grid(2.2), dict(move='m.y', cpu=0.5)), (grid(2.25), {}), (grid(1.5), {}),
+           (grid(2.21), dict(admit='window', window=0.01)), (grid(2.1, dx=0.01), dict(admit='parent')),
+           (grid(2.4), dict(admit='any', tags=('t',)))]
+    A, B = fresh('direct'), fresh('sinked')
+    for path in (A, B):
+        st = Store(path); st.add(grid(2.5), 'seed'); st.close()
+    par = 1
+    st = Store(A)
+    direct = [O.offer(q, source='run:s', parent=par, ref='rf', store=st, **kw) for q, kw in seq]
+    st.close()
+    before = dump(B)
+    k = O.Sink(os.path.join(D, 'sinkdir'), path=B)
+    sunk = [O.offer(q, source='run:s', parent=par, ref='rf', store=k, **kw) for q, kw in seq]
+    k.close()
+    assert dump(B) == before                                         # nothing written to the store
+    assert [o.written for o in sunk] == [o.written for o in direct] and all(o.id is None for o in sunk)
+    st = Store(B)
+    rep = O.replay(os.path.join(D, 'sinkdir'), store=st)
+    assert O.replay(os.path.join(D, 'sinkdir'), store=st) == []     # a second replay: nothing left
+    st.close()
+    assert len(rep) == sum(o.written for o in direct) and all(o.written for o in rep)
+    assert dump(A) == dump(B), (dump(A), dump(B))
+    print('sink / replay ok')
+
+
+if __name__ == '__main__':
+    test_gates()
+    test_best_any_and_provenance()
+    test_tolerance()
+    test_repeat_backfill()
+    test_load_and_ro()
+    test_sink_replay()
+    print('all ok')
