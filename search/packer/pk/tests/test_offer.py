@@ -1,7 +1,8 @@
 """pk/offer.py on temp stores (no fq, no pool): feasibility and count gates write nothing under every admit mode,
 the admit rules at and around the win tolerance, provenance and tags read back, repeats backfill a missing parent,
 the move-log row, load by id / best:N / file / .npy, ro() following PK_STORE, and file mode (Sink) + replay matching
-direct offers row for row.
+direct offers row for row; 'same as parent' writes nothing, log_loss rows, the grid side as the reference at an empty
+n, and the best-row rule (pen <= FEAS: a NULL or > FEAS pen row is never best).
 
   python3 pk/tests/test_offer.py
 """
@@ -76,7 +77,7 @@ def test_best_any_and_provenance():
     o = O.offer(grid(2.3), source='run:t1', admit='any', store=st)
     assert o.written and o.created and abs(o.gap_best - 0.1) < 1e-12
     st.close()
-    o = O.offer(grid(2.0), source='run:t1', store=None)            # store=None is PK_STORE's store, not this one
+    o = O.offer(grid(2.0), source='run:t1', admit='any', store=None)   # store=None is PK_STORE's store, not this one
     assert o.written and o.created and O.load(o.id).n == N
     print('best / any / provenance ok')
 
@@ -123,6 +124,14 @@ def test_repeat_backfill():
         O.offer(grid(2.1), source='run:t', parent=10 ** 9, store=st); raise AssertionError('unknown parent')
     except ValueError:
         pass
+    from pk.ident import SCHEMA                                     # a parent removed by dedupe: its representative
+    old, _ = st.add(grid(2.45), 'seed'); h = st.db.execute('SELECT hash FROM packing WHERE id=?', (old,)).fetchone()[0]
+    st.db.executescript(SCHEMA)
+    st.db.execute("INSERT INTO dedup VALUES (?,?,?,?,?,'t',NULL,'')", (old, h, N, 2.45, par))
+    st.db.execute('DELETE FROM packing WHERE id=?', (old,)); st.db.commit()
+    o = O.offer(grid(2.1), source='run:t', parent=old, move='m.d', store=st)
+    assert o.written and st.db.execute('SELECT parent FROM packing WHERE id=?', (o.id,)).fetchone()[0] == par
+    assert st.db.execute('SELECT packing FROM expansion WHERE child=?', (o.id,)).fetchone()[0] == par
     st.close()
     print('repeat / backfill ok')
 
@@ -132,7 +141,7 @@ def test_load_and_ro():
     a, _ = st.add(grid(2.05), 'seed'); b, _ = st.add(grid(1.8), 'bad')   # b infeasible: never best
     st.close()
     db = sqlite3.connect(os.environ['PK_STORE'])
-    want = db.execute("SELECT id FROM packing WHERE n=4 AND status!='infeasible' ORDER BY s LIMIT 1").fetchone()[0]
+    want = db.execute("SELECT id FROM packing WHERE n=4 AND status!='infeasible' AND pen<=1e-9 ORDER BY s LIMIT 1").fetchone()[0]
     db.close()
     best = O.load('best:4')
     assert best.meta['id'] == want and best.s <= 2.05 and best.meta['id'] != b
@@ -197,6 +206,77 @@ def test_sink_replay():
     print('sink / replay ok')
 
 
+def exp_rows(st):
+    return [tuple(r) for r in st.db.execute('SELECT packing, mechanism, child, best_s, run FROM expansion ORDER BY id')]
+
+
+def test_same_as_parent_and_losses():
+    path = fresh('same'); st = Store(path)
+    par, _ = st.add(grid(2.5), 'seed'); base = rows(path)
+    q = grid(2.5 - 4e-10)                                         # below the parent by > WIN_RTOL, same canonical hash
+    assert O.below(q.s, 2.5) and q.canon_hash() == st.get(par).canon_hash()
+    o = O.offer(q, source='run:t', parent=par, move='m.z', store=st)
+    assert not o.written and o.why == 'same as parent' and o.id is None, o
+    assert rows(path) == base and exp_rows(st) == []
+    o = O.offer(q, source='run:t', parent=par, admit='any', store=st)          # 'any' too: the parent's own row
+    assert o.why == 'same as parent' and rows(path) == base
+    o = O.offer(q, source='run:t', admit='any', store=st)                      # no parent: an ordinary repeat
+    assert o.written and o.created is False and o.id == par
+    base = rows(path)
+    for p, kw in ((grid(2.6), {}), (grid(1.5), {}), (grid(2.2), dict(n=N + 1))):  # not better, infeasible, count:
+        o = O.offer(p, source='run:t', parent=par, move='m.z', store=st, **kw)    # default: no row
+        assert not o.written
+    assert exp_rows(st) == [] and rows(path) == base
+    want = []
+    for p, kw, why, bs in ((grid(2.6), {}, 'not better', 2.6), (q, {}, 'same as parent', q.s),
+                           (grid(1.5), {}, 'infeasible', None), (grid(2.2), dict(n=N + 1), 'count', None)):
+        o = O.offer(p, source='run:t', parent=par, move='m.z', log_loss=True, params=dict(k=2), cpu=0.25, store=st, **kw)
+        assert not o.written and o.why == why and o.id is None, o
+        want.append((par, 'm.z', None, bs, 't'))
+    assert exp_rows(st) == want and rows(path) == base            # one move-log row each, no child, no packing row
+    O.offer(grid(2.6), source='run:t', parent=par, log_loss=True, store=st)   # no move: nothing to log
+    assert len(exp_rows(st)) == len(want)
+    o = O.offer(grid(2.2), source='run:t', parent=par, move='m.z', log_loss=True, store=st)   # a win: the usual row
+    assert o.written and exp_rows(st)[-1][2] == o.id
+    st.close()
+    A, B = fresh('lossA'), fresh('lossB')                          # file mode keeps the losses for replay
+    for path in (A, B):
+        st = Store(path); st.add(grid(2.5), 'seed'); st.close()
+    seq = [(grid(2.6), {}), (grid(1.5), {}), (grid(2.2), dict(n=N + 1)), (q, {}), (grid(2.2), {})]
+    st = Store(A)
+    for p, kw in seq:
+        O.offer(p, source='run:t', parent=1, move='m.z', log_loss=True, store=st, **kw)
+    st.close()
+    k = O.Sink(os.path.join(D, 'losssink'), path=B)
+    sunk = [O.offer(p, source='run:t', parent=1, move='m.z', log_loss=True, store=k, **kw) for p, kw in seq]
+    k.close()
+    assert [o.written for o in sunk] == [False] * 4 + [True]
+    st = Store(B); O.replay(os.path.join(D, 'losssink'), store=st); st.close()
+    assert dump(A) == dump(B), (dump(A), dump(B))
+    print('same as parent / log_loss ok')
+
+
+def test_grid_reference_and_best_rule():
+    path = fresh('grid'); st = Store(path)                         # nothing at n = 4: the reference is kgrid(4) = 2
+    o = O.offer(grid(2.0), source='run:t', store=st)
+    assert not o.written and o.why == 'not better' and o.gap_best == 0.0, o
+    o = O.offer(grid(2.3), source='run:t', admit='window', window=0.1, store=st)   # 2.3 > 2 + 0.1 * 2
+    assert not o.written and o.why == 'not better'
+    o = O.offer(grid(2.1), source='run:t', admit='window', window=0.1, store=st)
+    assert o.written and abs(o.gap_best - 0.1) < 1e-12
+    o = O.offer(grid(2.05), source='run:t', store=st)            # now a row at n: it is the reference
+    assert o.written and abs(o.gap_best + 0.05) < 1e-12
+    bad, _ = st.add(grid(2.01), 'x', pre=dict(pen=2e-9), tol=1e-8)   # pen > FEAS but status raw
+    nul, _ = st.add(grid(2.02), 'x', check=False)                 # pen NULL (unchecked)
+    assert [st.db.execute('SELECT status FROM packing WHERE id=?', (i,)).fetchone()[0] for i in (bad, nul)] == ['raw'] * 2
+    assert st.best(4).meta['id'] == bad                           # Store.best (status only) would take it
+    assert O.load('best:4', st=st).meta['id'] == o.id             # load and offer: the feasible 2.05
+    o2 = O.offer(grid(2.03), source='run:t', store=st)
+    assert o2.written and abs(o2.gap_best + 0.02) < 1e-12, o2
+    st.close()
+    print('grid reference / best rule ok')
+
+
 if __name__ == '__main__':
     test_gates()
     test_best_any_and_provenance()
@@ -204,4 +284,6 @@ if __name__ == '__main__':
     test_repeat_backfill()
     test_load_and_ro()
     test_sink_replay()
+    test_same_as_parent_and_losses()
+    test_grid_reference_and_best_rule()
     print('all ok')

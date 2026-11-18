@@ -7,19 +7,25 @@ P~(n) into a P(n) (a relax) is the caller's job: offer never relaxes.
     from pk.offer import load, offer, ro, Sink, replay
     p = load('best:204')                       # or a store id, 'id:123', a packing file, an .npy of (x, y, deg) rows
     o = offer(q, source='run:myrun', parent=p.meta['id'], move='my chain')   # q: Packing
-    o.written, o.why, o.id, o.gap_best         # why: 'infeasible' | 'count' | 'not better' (None when written)
+    o.written, o.why, o.id, o.gap_best   # why: 'infeasible' | 'count' | 'not better' | 'same as parent' (None: written)
 
-Admission (`admit`), "below" = events.below (relative tolerance events.WIN_RTOL, the event loop's rule):
-  'best'    below the store's best feasible side at n (none stored at n: admitted)
+Admission (`admit`), "below" = events.below (relative tolerance events.WIN_RTOL, the event loop's rule).  "best" is
+the store's best FEASIBLE side at n (status != 'infeasible' and pen <= FEAS; 'best:N' in `load` uses the same rule), or
+the grid side kgrid(n) when nothing feasible is stored at n (the event loop's reference, events.run_unit):
+  'best'    below best
   'parent'  below the parent's side (parent required)
   'window'  s < best + window * sqrt(n): `window` is a score gap (side / sqrt n), the unit of the event loop's
-            `window` / `admit_window` (none stored at n: admitted)
+            `window` / `admit_window`
   'any'     every feasible packing
 An infeasible packing, or one with the wrong count when n is given, writes nothing (no 'infeasible' row: Store.add's
-rejection memory is not used here).  A written packing gets the sighting (source, ref), its tags, the parent link (also
-backfilled on an existing row without one, as sources.import_paths does) and, with `move` and `parent`, one move-log
-row (child = its id).  A packing that is not written writes nothing at all, so calling offer on every output is cheap:
-a count check, one max_pen, one indexed read.
+rejection memory is not used here).  Nor does an admitted packing that the store would file as the parent's own row
+(its canonical hash rounds the side, so a win below that rounding is the parent): why 'same as parent'.  A written
+packing gets the sighting (source, ref), its tags, the parent link (also backfilled on an existing row without one, as
+sources.import_paths does) and, with `move` and `parent`, one move-log row (child = its id).  A packing that is not
+written writes nothing at all, so calling offer on every output is cheap (a count check, one max_pen, indexed reads),
+unless log_loss=True: then, with `move` and `parent`, every offer not written still writes one move-log row with no
+child, as the event loop logs a losing application (best_s = s for a feasible loss, None for 'infeasible' / 'count',
+the event loop's value for a failed application).
 
 File mode (no store writes): `offer(..., store=Sink(DIR))` appends admitted offers to DIR/offers.jsonl (verdict
 against a read-only view of the store plus the sink's own earlier offers); `replay(DIR)` later sends them through
@@ -33,11 +39,12 @@ import fcntl, json, math, os, sqlite3, time
 from dataclasses import dataclass
 import numpy as np
 from . import store as _S
-from .events import WIN_RTOL, below          # noqa: F401  (WIN_RTOL re-exported: the one win tolerance)
+from .events import WIN_RTOL, below, kgrid   # noqa: F401  (WIN_RTOL re-exported: the one win tolerance)
 from .packing import Packing, read
 from .stages import FEAS_PEN as FEAS         # the one feasibility bar (max SAT penetration), = the store's pen <= 1e-9
 
 ADMIT = ('best', 'parent', 'window', 'any')
+BEST = "n=? AND status!='infeasible' AND pen<=?"   # the best-row rule (feasible: pen NULL is not known to be)
 
 
 def feasible(p: Packing) -> bool:
@@ -73,7 +80,7 @@ def _npy(path) -> Packing:
 
 
 def load(ref, st=None) -> Packing:
-    """ref: a store id (int or digits, or 'id:N'), 'best:N' (Store.best(N): the rule of `pk.py get best:N`), or a file
+    """ref: a store id (int or digits, or 'id:N'), 'best:N' (lowest side by the BEST rule), or a file
     path (pk.packing.read formats, or .npy rows of x, y, deg).  Store packings carry meta id, n, status, parent, tags.
     st: an open Store / RO (else one is opened read-only for this call)."""
     if isinstance(ref, Packing):
@@ -84,10 +91,10 @@ def load(ref, st=None) -> Packing:
         h = st or ro()
         try:
             if r.startswith('best:'):
-                p = h.best(int(r[5:]))
-                if p is None:
+                b = h.db.execute(f'SELECT id FROM packing WHERE {BEST} ORDER BY s, id LIMIT 1', (int(r[5:]), FEAS)).fetchone()
+                if b is None:
                     raise KeyError(f'no feasible packing stored at n={r[5:]}')
-                return p
+                return h.get(b[0])
             return h.get(int(r[3:] if r.startswith('id:') else r))
         finally:
             if st is None:
@@ -103,12 +110,12 @@ def load(ref, st=None) -> Packing:
 @dataclass
 class Offer:
     written: bool
-    why: str | None = None         # 'infeasible' | 'count' | 'not better' when not written
+    why: str | None = None         # 'infeasible' | 'count' | 'not better' | 'same as parent' when not written
     id: int | None = None          # store id when written to the store (None in file mode)
     created: bool | None = None    # a new store row (False: the packing was already stored)
     s: float | None = None
     pen: float | None = None
-    gap_best: float | None = None  # s - the store's best side at n before this offer (None: nothing at n)
+    gap_best: float | None = None  # s - the best side at n before this offer (grid side if nothing feasible at n)
     gap_parent: float | None = None
     status: str | None = None      # the store row's status after the write
     sink: str | None = None        # file mode: the offers file it was appended to
@@ -141,63 +148,91 @@ class Sink:
 
 
 def _best_s(db, n):
-    """the store's best side at n by Store.best's rule (status != 'infeasible', lowest s)"""
-    r = db.execute("SELECT MIN(s) FROM packing WHERE n=? AND status!='infeasible'", (n,)).fetchone()
-    return None if r is None or r[0] is None else float(r[0])
+    """the best side at n by the BEST rule, else the grid side kgrid(n)"""
+    r = db.execute(f'SELECT MIN(s) FROM packing WHERE {BEST}', (n, FEAS)).fetchone()
+    return float(kgrid(n)) if r is None or r[0] is None else float(r[0])
+
+
+def _filed(db, h):
+    """the store id Store.add files a packing of canonical hash h under (a dedup representative too), else None"""
+    r = db.execute('SELECT id FROM packing WHERE hash=?', (h,)).fetchone()
+    if r is None and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dedup'").fetchone():
+        d = db.execute('SELECT rep FROM dedup WHERE hash=?', (h,)).fetchone()
+        if d is not None:
+            from .ident import resolve_old
+            return resolve_old(db, d[0])
+    return None if r is None else r[0]
+
+
+def _parent(db, pid):
+    """the live store id of parent `pid` (a row removed by dedupe: its representative), else ValueError"""
+    from .ident import resolve_old
+    r = resolve_old(db, int(pid))
+    if r is None:
+        raise ValueError(f'parent {pid} is not in the store')
+    return r
 
 
 def offer(p: Packing, *, source, parent=None, ref=None, move=None, tags=(), admit='best', window=None, n=None,
-          store=None, params=None, cpu=None) -> Offer:
+          store=None, params=None, cpu=None, log_loss=False) -> Offer:
     """write p to the store if it is feasible (and has n squares, when n is given) and passes `admit` (module doc).
     store: None (PK_STORE's store, opened for the write only), an open Store (the caller's; not closed), or a Sink.
-    move (with parent): also one move-log row (params, cpu: the drawn parameters and measured CPU-s)."""
+    move (with parent): also one move-log row (params, cpu: the drawn parameters and measured CPU-s); log_loss: that
+    row for an offer not written too (child None)."""
     if admit not in ADMIT:
         raise ValueError(f'admit is one of {ADMIT}, not {admit!r}')
     if admit == 'parent' and parent is None:
         raise ValueError("admit='parent' needs a parent store id")
     if admit == 'window' and window is None:
         raise ValueError("admit='window' needs window (a score gap: side / sqrt n)")
-    s = float(p.s)
+    s, pen, why, h, gb, gp = float(p.s), None, None, None, None, None
     if n is not None and p.n != n:
-        return Offer(False, 'count', s=s)
-    pen = float(p.max_pen())
-    if not pen <= FEAS:                                  # NaN too
-        return Offer(False, 'infeasible', s=s, pen=pen)
+        why = 'count'
+    elif not (pen := float(p.max_pen())) <= FEAS:      # NaN too
+        why = 'infeasible'
     sink = store if isinstance(store, Sink) else None
-    view = (sink.view() if sink else store if store is not None
-            else ro() if os.path.exists(store_path()) else _S.Store(store_path()))   # no store file yet: create it
-    try:
-        bs = _best_s(view.db, p.n)
-        if sink and p.n in sink.best:
-            bs = sink.best[p.n] if bs is None else min(bs, sink.best[p.n])
-        ps = None
-        if parent is not None:
-            r = view.db.execute('SELECT s FROM packing WHERE id=?', (int(parent),)).fetchone()
-            if r is None:
-                raise ValueError(f'parent {parent} is not in the store')
-            ps = float(r[0])
-    finally:
-        if sink is None and store is None:
-            view.close()
-    gb = None if bs is None else s - bs
-    gp = None if ps is None else s - ps
-    ok = (admit == 'any' or (admit == 'best' and (bs is None or below(s, bs)))
-          or (admit == 'parent' and below(s, ps))
-          or (admit == 'window' and (bs is None or s < bs + window * math.sqrt(p.n))))
-    if not ok:
-        return Offer(False, 'not better', s=s, pen=pen, gap_best=gb, gap_parent=gp)
-    if sink:
-        sink.append(dict(n=p.n, s=s, s_str=p.s_str, sq=p.sq.tolist(), source=source, parent=parent, ref=ref, move=move,
-                         tags=sorted(set(tags)), admit=admit, window=window, params=params, cpu=cpu, t=time.time()))
-        sink.best[p.n] = s if p.n not in sink.best else min(s, sink.best[p.n])
-        return Offer(True, s=s, pen=pen, gap_best=gb, gap_parent=gp, sink=sink.file)
+    if why is None:
+        view = (sink.view() if sink else store if store is not None
+                else ro() if os.path.exists(store_path()) else _S.Store(store_path()))   # no store file yet: create it
+        try:
+            bs = _best_s(view.db, p.n)
+            if sink and p.n in sink.best:
+                bs = min(bs, sink.best[p.n])
+            ps = None
+            if parent is not None:
+                parent = _parent(view.db, parent)
+                ps = float(view.db.execute('SELECT s FROM packing WHERE id=?', (parent,)).fetchone()[0])
+            gb, gp = s - bs, (None if ps is None else s - ps)
+            if not (admit == 'any' or (admit == 'best' and below(s, bs)) or (admit == 'parent' and below(s, ps))
+                    or (admit == 'window' and s < bs + window * math.sqrt(p.n))):
+                why = 'not better'
+            elif parent is not None and _filed(view.db, h := p.canon_hash()) == parent:
+                why = 'same as parent'                   # Store.add would return the parent's row: nothing to write
+        finally:
+            if sink is None and store is None:
+                view.close()
+    loss = why is not None and log_loss and move is not None and parent is not None
+    if why is not None and not loss:
+        return Offer(False, why, s=s, pen=pen, gap_best=gb, gap_parent=gp)
+    if sink:                                             # replay sends the row through offer again (losses too)
+        sink.append(dict(n=n if why == 'count' else p.n, s=s, s_str=p.s_str, sq=p.sq.tolist(), source=source,
+                         parent=parent, ref=ref, move=move, tags=sorted(set(tags)), admit=admit, window=window,
+                         params=params, cpu=cpu, log_loss=log_loss, t=time.time()))
+        if why is None:
+            sink.best[p.n] = s if p.n not in sink.best else min(s, sink.best[p.n])
+        return Offer(why is None, why, s=s, pen=pen, gap_best=gb, gap_parent=gp, sink=sink.file)
     st = store if store is not None else _S.Store(store_path())
+    run = source.removeprefix('run:')
     try:
-        pid, created = st.add(p, source, ref=ref, parent=parent, tags=tuple(tags), pre=dict(pen=pen), commit=False)
+        if why is not None:                              # a loss: one move-log row, no child (events.run_unit's row)
+            st.record(_parent(st.db, parent), move, params, None, cpu or 0.0, run=run, s=None if why in ('count', 'infeasible') else s)
+            return Offer(False, why, s=s, pen=pen, gap_best=gb, gap_parent=gp)
+        pid, created = st.add(p, source, ref=ref, parent=parent, tags=tuple(tags),
+                              pre=dict(pen=pen, **({'hash': h} if h else {})), commit=False)
         if not created and parent is not None:           # sources.import_paths: backfill a missing parent link
             st.db.execute('UPDATE packing SET parent=? WHERE id=? AND parent IS NULL AND id != ?', (parent, pid, parent))
         if move is not None and parent is not None:
-            st.record(parent, move, params, pid, cpu or 0.0, run=source.removeprefix('run:'), s=s, commit=False)
+            st.record(parent, move, params, pid, cpu or 0.0, run=run, s=s, commit=False)
         status = st.db.execute('SELECT status FROM packing WHERE id=?', (pid,)).fetchone()[0]
         st.db.commit()
     finally:
@@ -218,7 +253,7 @@ def replay(dir, store=None) -> list:
         q = Packing(r['s'], np.array(r['sq'], float), r.get('s_str'))
         out.append(offer(q, source=r['source'], parent=r.get('parent'), ref=r.get('ref'), move=r.get('move'),
                          tags=r.get('tags') or (), admit=r.get('admit', 'best'), window=r.get('window'), n=r['n'],
-                         store=store, params=r.get('params'), cpu=r.get('cpu')))
+                         store=store, params=r.get('params'), cpu=r.get('cpu'), log_loss=r.get('log_loss', False)))
         done += 1
         with open(mark, 'w') as m:
             m.write(str(done))
