@@ -210,62 +210,99 @@ def main_sstar():
     print(f'done best s*={best:.6f} its={it}', flush=True)
 
 
-def axis_chain(ax, c):
-    """Longest chain of axis squares along coordinate c (0: x, 1: y) whose consecutive members overlap in the other
-    projection (|d_other| < 1).  Two axis squares overlapping in one projection are >= 1 apart in the other, so a chain of
-    length m forces side >= m.  A straight full line is the special case; staggered chains are the rest (10-06: run B
-    jammed at exactly 11 on one with no full line)."""
-    o = 1 - c
-    P = sorted(ax, key=lambda q: q[c])
-    best = [1] * len(P)
-    for j in range(len(P)):
-        for i in range(j):
-            if P[j][c] - P[i][c] > 0.5 and abs(P[j][o] - P[i][o]) < 1 - 1e-9 and best[i] + 1 > best[j]:
-                best[j] = best[i] + 1
-    return max(best, default=0)
+# ---------- forced side ("full line" / grid lock) ----------
+# Lemma (11-20).  Unit square i: centre (x_i, y_i), signed tilt th_i in (-45, 45] deg (counter-clockwise), c_i = cos th_i,
+# s_i = sin |th_i|, T_i = tan th_i, h_i = (c_i - s_i)/2, e_i = (c_i + s_i)/2 (half its x extent).  A horizontal line at
+# height y_i + t with |t| <= h_i crosses the two near-vertical edges: chord of length 1/c_i centred at x_i - t T_i.
+# Two squares with disjoint interiors and |y_j - y_i| <= h_i + h_j share an interval of such heights; on each of them the
+# two chords are disjoint and keep one order (j right of i), so
+#     x_j - x_i >= a_ij = max over y in [lo, hi] of (1/c_i + 1/c_j)/2 - d T_j + y (T_j - T_i),
+#     d = y_j - y_i, lo = max(-h_i, d - h_j), hi = min(h_i, d + h_j)      (linear in y: the max is at lo or hi).
+# A chain i_1 < ... < i_m of such links in a box [0, S] gives S >= e_1 + sum a + e_m (the forced side).  With every
+# pair and wall penetration (SAT depth) <= p <= LINK_MARGIN the true side is >= forced - p (2 + (m - 1)(1 + max|T|)).
+# Exactly axis-aligned squares: h = 1/2, a = 1, the old rule (a row or a staggered chain of m forces m).  Tilted ones
+# advance less (a parallel staircase at 0.5 deg: 0.991 per square), and with |d| > h_i + h_j nothing is forced.
+TILT_MAX = 1.0       # deg: squares this close to an axis enter the chain search (bounds work; soundness does not need it)
+LINK_MARGIN = 1e-8   # a link needs |d| <= h_i + h_j - LINK_MARGIN: sound for penetration up to 1e-8 (feasible: 1e-9)
+FORCE_EPS = 1e-7     # full_lines: forced side >= k - FORCE_EPS (a jammed row at penetration 1e-9 is ~3e-8 below k)
 
 
-def full_lines(path, k):
-    """Number of horizontal/vertical lines crossed by >= k near-axis squares (each such line forces side >= k); if there is
-    none, 1 when a staggered axis chain (axis_chain) of length >= k exists (also forces side >= k), else 0."""
-    L = [l.split() for l in open(path) if l.strip()]
-    n = int(L[0][0])
-    ax = [(float(x), float(y)) for x, y, a, *_ in L[1:n + 1] if min(float(a) % 90, 90 - float(a) % 90) < 1.0]
-    cnt = _straight_lines(ax, k)
-    if cnt == 0 and max(axis_chain(ax, 0), axis_chain(ax, 1)) >= k:
-        return 1
-    return cnt
-
-
-def _straight_lines(ax, k):
-    """Distinct sets of >= k axis squares within 0.5 - 1e-9 of a line through some axis square's centre (offsets -0.45,
-    0, +0.45), per direction.  Vectorised 10-13 (same float64 operations as the loop in _straight_lines_ref: identical)."""
+def _chain_axis(u, v, th, margin=LINK_MARGIN):
+    """Best chain along u (lines parallel to u): (forced extent, chain as indices into u).  th: signed tilt in rad."""
     import numpy as np
-    if len(ax) < k or not ax:
-        return 0
-    A = np.asarray(ax, dtype=float)
-    cnt = 0
-    for c in (0, 1):
-        v = A[:, c]
-        y0 = (v[:, None] + np.array([-0.45, 0.0, 0.45])[None, :]).ravel()      # same order as the loop: p, then off
-        M = np.abs(v[None, :] - y0[:, None]) < 0.5 - 1e-9
-        rows = M[M.sum(1) >= k]
-        if len(rows):
-            cnt += len({r.tobytes() for r in np.packbits(rows, axis=1)})
-    return cnt
+    N = len(u)
+    if N == 0:
+        return 0.0, []
+    o = np.argsort(u, kind='stable')
+    u, v, th = u[o], v[o], th[o]
+    c, s, T = np.cos(th), np.sin(np.abs(th)), np.tan(th)
+    h, e, ic = (c - s) / 2, (c + s) / 2, 1 / c
+    # candidate pairs (h_i + h_j <= 1, so only |v_j - v_i| <= 1 can link; v-sorted windows), i before j in u order
+    w = np.argsort(v, kind='stable'); vw = v[w]
+    lo, hi = np.searchsorted(vw, v - 1.0, 'left'), np.searchsorted(vw, v + 1.0, 'right')
+    cnt = hi - lo
+    I = np.repeat(np.arange(N), cnt)
+    J = w[np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt) + np.repeat(lo, cnt)]
+    keep = (J > I) & (u[J] > u[I])
+    I, J = I[keep], J[keep]
+    hI, hJ, TI, TJ = h[I], h[J], T[I], T[J]
+    d = v[J] - v[I]
+    sl = TJ - TI
+    A = (ic[I] + ic[J]) / 2 - d * TJ + np.maximum(np.maximum(-hI, d - hJ) * sl, np.minimum(hI, d + hJ) * sl)
+    ok = (np.abs(d) <= hI + hJ - margin) & (A > 0)
+    I, J, A = I[ok], J[ok], A[ok]
+    q = np.argsort(J, kind='stable'); I, J, A = I[q].tolist(), J[q].tolist(), A[q].tolist()
+    G = e.tolist(); par = [-1] * N
+    for t in range(len(J)):                                           # J ascending, I < J: G[I] is final
+        g = G[I[t]] + A[t]
+        if g > G[J[t]]:
+            G[J[t]] = g; par[J[t]] = I[t]
+    tot = np.asarray(G) + e
+    j = int(np.argmax(tot)); F = float(tot[j])
+    chain = []
+    while j >= 0:
+        chain.append(int(o[j])); j = par[j]
+    return F, chain[::-1]
 
 
-def _straight_lines_ref(ax, k):
-    cnt = 0
-    for c in (0, 1):
-        seen = set()
-        for p in ax:
-            for off in (-0.45, 0.0, 0.45):
-                y0 = p[c] + off
-                m = frozenset(i for i, q in enumerate(ax) if abs(q[c] - y0) < 0.5 - 1e-9)
-                if len(m) >= k and m not in seen:
-                    seen.add(m); cnt += 1
-    return cnt
+def forced_chain(sq, c, tilt_max=TILT_MAX, margin=LINK_MARGIN):
+    """Forced container extent along coordinate c (0: x, 1: y) from the best chain of near-axis squares (lemma above),
+    and the chain as indices into sq (x, y, deg).  Any packing with penetration <= p <= margin has extent along c at
+    least forced - p (2 + (m - 1)(1 + tan tilt_max)), m = chain length."""
+    import numpy as np
+    P = np.asarray(sq, float).reshape(-1, 3)
+    a = np.mod(P[:, 2], 90.0); th = np.radians(np.where(a > 45.0, a - 90.0, a))
+    idx = np.nonzero(np.abs(th) < math.radians(tilt_max))[0]
+    if c == 0:
+        F, ch = _chain_axis(P[idx, 0], P[idx, 1], th[idx], margin)
+    else:                                                             # transpose: x <-> y reverses the tilt
+        F, ch = _chain_axis(P[idx, 1], P[idx, 0], -th[idx], margin)
+    return F, [int(idx[i]) for i in ch]
+
+
+def forced_sides(sq, tilt_max=TILT_MAX, margin=LINK_MARGIN):
+    """(forced extent along x, along y): the lower bounds on the container that the near-axis chains prove."""
+    return tuple(forced_chain(sq, c, tilt_max, margin)[0] for c in (0, 1))
+
+
+def forced_side(sq, **kw):
+    """max of forced_sides: a lower bound on the side of a square container (up to the tolerance in forced_chain)."""
+    return max(forced_sides(sq, **kw))
+
+
+def grid_locked(sq, k, eps=FORCE_EPS, **kw):
+    """Number of axes (0, 1 or 2) along which forced_chain proves extent >= k - eps."""
+    return sum(F >= k - eps for F in forced_sides(sq, **kw))
+
+
+def full_lines(path, k, eps=FORCE_EPS):
+    """Number of axes (0, 1 or 2) along which a chain of near-axis squares forces the side to >= k - eps (forced_chain;
+    rows and staggered chains are special cases).  > 0 reads "grid-locked at k".  Sound: a packing with penetration
+    <= 1e-9 and side < k - eps - 4e-8 (any n <= 1000) is never flagged; an exact row of k jammed at that penetration is."""
+    L = [l.split() for l in open(path) if l.strip() and not l.startswith('#')]
+    n = int(L[0][0])
+    sq = [(float(x), float(y), float(a)) for x, y, a, *_ in L[1:n + 1]]
+    return grid_locked(sq, k, eps)
 
 
 def s_hyb(g, n, k, tmp, step=0.15, span=0.8):

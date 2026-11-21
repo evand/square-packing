@@ -100,14 +100,9 @@ class Packing:
         return int(np.sum(np.minimum(a, 90 - a) > thr))
 
     def grid_lines(self, k=None) -> int:
-        """> 0 if a full line or staggered chain of >= k axis squares forces side >= k (layout.full_lines)."""
-        from layout import _straight_lines, axis_chain
-        k = self.k if k is None else k
-        ax = [(x, y) for x, y, a in self.sq if min(a, 90 - a) < 1.0]
-        c = _straight_lines(ax, k)
-        if c == 0 and max(axis_chain(ax, 0), axis_chain(ax, 1)) >= k:
-            return 1
-        return c
+        """> 0 if a chain of near-axis squares forces side >= k (layout.grid_locked: the number of such axes)."""
+        from layout import grid_locked
+        return grid_locked(self.sq, self.k if k is None else k)
 
     # ---------- identity ----------
     def canon_hash(self, pos=1e-6, ang=1e-4, sd=1e-9) -> str:
