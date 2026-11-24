@@ -414,10 +414,12 @@ def _fp_next(fp, step):
     return fp
 
 
-def raise_rows(st, ids, cfg=None, force=False, seed=None, write=True, log=print, trig='manual', on_result=None):
+def raise_rows(st, ids, cfg=None, force=False, seed=None, write=True, log=print, trig='manual', on_result=None, extra=None):
     """raise each store packing in ids to cfg's level (one plan per packing) -> summary dict.  write=False: run and
     log, touch nothing in the store.  force: also rows already at the level (experiments).  on_result(pid, n, p0, p1,
-    steps, plan): called per raised row (an experiment keeps its outputs)"""
+    steps, plan): called per raised row (an experiment keeps its outputs).  extra(pid) -> dict or None (11-23): called
+    as the row's unit starts; its fields go into the `info` of that unit's decision row and of every step row (a
+    caller that chose the row logs how and why, e.g. a serving order or a randomised arm)"""
     from . import unitlog
     from .packing import Packing
     cfg = cfg or config()
@@ -443,6 +445,7 @@ def raise_rows(st, ids, cfg=None, force=False, seed=None, write=True, log=print,
         useed = rng.randrange(1 << 30)
         plan = dict(_P=P) if 'slots' in cfg else draw_plan(cfg, P, random.Random(useed))
         common = dict(src='level', n0=n, n=n, pn=[n], s_best=b, trig=trig)
+        xi = dict(extra(int(pid)) or {}) if extra else {}
         with unitlog.decision('level', par=[int(pid)], s_par=s0, seed=useed, **common) as d:
             def log_step(sp):
                 unitlog.log(lvl='unit', arm=f"level.{sp['comp']}", did=d.uid, par=[int(pid)], s_par=sp['s_par'],
@@ -457,7 +460,7 @@ def raise_rows(st, ids, cfg=None, force=False, seed=None, write=True, log=print,
                                       fp_before=sp.get('fp_before'), same_fp=sp.get('same_fp'), tries=sp.get('tries'),
                                       prev_exit=sp.get('prev_exit'), prev_gained=sp.get('prev_gained'),
                                       try_s=sp.get('try_s') if (sp.get('tries') or 1) > 1 else None,
-                                      mid_failed=sp.get('mid_failed')), **common)
+                                      mid_failed=sp.get('mid_failed'), **xi), **common)
             p1, steps = apply(p0, n, plan, cfg, seed=useed, log_step=log_step)
             plan.pop('_P', None)
             d.set(prop=plan['prop'], prm={k: plan[k] for k in ('order', 'incl', 'p', 'draws') if k in plan})
@@ -479,7 +482,7 @@ def raise_rows(st, ids, cfg=None, force=False, seed=None, write=True, log=print,
                 st.db.commit()
             d.out(s=float(p1.s), cid=cid, cpu=cpu, info=dict(ver=ver, bucket=bk, src=(src or '')[:80],
                                                            status0=r['status'], kept=[x['comp'] for x in steps if x['kept']],
-                                                           better=better, new=was_new, write=write))
+                                                           better=better, new=was_new, write=write, **xi))
         if on_result:
             on_result(int(pid), n, p0, p1, steps, plan)
         out['rows'] += 1; out['cpu_s'] += cpu

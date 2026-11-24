@@ -94,6 +94,17 @@ def test_raise_idempotent_and_old_tag():
     assert r3['rows'] == 1
 
 
+def test_extra_info_on_every_row():
+    """11-23: raise_rows(extra=f) puts f(pid)'s fields into the info of the unit's decision row and every step row"""
+    st, a, b = _store()
+    t0, calls = __import__('time').time(), []
+    r = L.raise_rows(st, [a], cfg, seed=7, log=lambda *x: None, extra=lambda pid: calls.append(pid) or dict(tagx=dict(pid=pid)))
+    assert r['rows'] == 1 and calls == [a]
+    R = [x for x in UL.read() if x.get('src') == 'level' and (x.get('t1') or 0) >= t0 and (x.get('par') or [None])[0] == a]
+    assert R and {x['lvl'] for x in R} == {'decision', 'unit'}, R
+    assert all(x['info'].get('tagx') == {'pid': a} for x in R)
+
+
 def test_infeasible_row_never_raised():
     st, a, b = _store()
     st.db.execute("UPDATE packing SET status='infeasible' WHERE id=?", (a,)); st.db.commit()
