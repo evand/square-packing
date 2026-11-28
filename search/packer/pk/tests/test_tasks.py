@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """pk/tasks.py with real processes in a temporary pool: priority order, sharing, idle exits, failure pause, budgets."""
-import os, sqlite3, subprocess, sys, tempfile, time
+import json, os, sqlite3, subprocess, sys, tempfile, time
 
 TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tasks.py')
 ENV = dict(os.environ, PK_TASKS=tempfile.mkdtemp(prefix='pktasks_'), PK_TASKS_NO_OUTSIDE='1')
@@ -55,7 +55,124 @@ def slow(x):
     time.sleep(1.5); return x
 
 
+OLD_SCHEMA = """
+CREATE TABLE campaign(name TEXT PRIMARY KEY, prio INT, repeat TEXT, cwd TEXT, budget_h REAL, status TEXT,
+  note TEXT, t0 REAL, next_t REAL DEFAULT 0, last_work REAL, units INT DEFAULT 0, fails INT DEFAULT 0,
+  consec INT DEFAULT 0, cpu REAL DEFAULT 0, wall REAL DEFAULT 0, max_wall REAL DEFAULT 0, every REAL, max_run INT, max_pending INT);
+CREATE TABLE unit(id INTEGER PRIMARY KEY, campaign TEXT, cmd TEXT, cwd TEXT, state TEXT, pid INT, t0 REAL);
+CREATE INDEX unit_state ON unit(state, campaign);
+CREATE TABLE ctl(key TEXT PRIMARY KEY, value REAL);
+"""
+OLD_PICK = ("SELECT name FROM campaign WHERE status='active' AND next_t<=? ORDER BY prio, "     # the dispatcher's query before 11-28
+            "(SELECT COUNT(*) FROM unit WHERE campaign=name AND state='running'), units + fails, t0 LIMIT 1")
+
+
+def fairness():
+    """11-28 scheduler tie-breaks, simulated on a temporary database (no processes): the pick and claim code itself,
+    a unit ends one tick after the next start (slots free one at a time)"""
+    from importlib import import_module
+    sys.path.insert(0, os.path.join(os.path.dirname(TOOL), '..'))
+    os.environ.update(PK_TASKS=ENV['PK_TASKS'], PK_TASKS_NO_OUTSIDE='1')     # before the import: DIR is read once
+    tasks = import_module('pk.tasks')
+    keep = tasks.DIR
+    assert keep == os.path.abspath(ENV['PK_TASKS']), keep                   # never the live pool
+
+    def fresh(rule):
+        tasks.DIR = tempfile.mkdtemp(prefix='pkfair_')
+        db = tasks.connect()
+        if rule:
+            db.execute("INSERT OR REPLACE INTO ctl VALUES ('fair', ?)", (tasks.RULES.index(rule),))
+        return db
+
+    def camp(db, name, n, prio='normal', group=None, done=0, rep=False, t=None):
+        tasks._campaign(db, name, prio, '/', json.dumps(['true']) if rep else None, group=group)
+        db.execute('UPDATE campaign SET units=?, t0=COALESCE(?, t0) WHERE name=?', (done, t, name))
+        db.executemany("INSERT INTO unit(campaign, cmd, cwd, state) VALUES (?,'[]','/','pending')", [(name,)] * n)
+
+    def run(db, slots, ticks, arrive=None):
+        """-> starts per campaign"""
+        got, clock, live = {}, 1000.0, []
+        for k in range(ticks):
+            clock += 1
+            if arrive:
+                arrive(db, k, clock)
+            while len(live) >= slots:                    # the oldest running unit ends
+                uid, name = live.pop(0)
+                db.execute('DELETE FROM unit WHERE id=?', (uid,))
+                db.execute('UPDATE campaign SET units=units+1 WHERE name=?', (name,))
+                if not db.execute("SELECT 1 FROM unit WHERE campaign=? UNION SELECT 1 FROM campaign WHERE name=? AND "
+                                  "repeat IS NOT NULL", (name, name)).fetchone():
+                    db.execute("UPDATE campaign SET status='done' WHERE name=?", (name,))
+            while len(live) < slots:
+                p = tasks._pick(db, clock)
+                if not p:
+                    break
+                name, uid, rep, cwd = p
+                if uid is None:
+                    uid = db.execute("INSERT INTO unit(campaign, cmd, cwd, state) VALUES (?,?,?,'pending')", (name, rep, cwd)).lastrowid
+                tasks._claim(db, name, uid, 0, clock); live.append((uid, name)); got[name] = got.get(name, 0) + 1
+                clock += 0.01
+        return got
+
+    try:
+        # (a) a long repeat campaign with many finished units against a stream of fresh two-unit campaigns (a producer
+        # keeps three of them queued), 4 slots: the old rule ('finished') starves it, the new one ('recent') gives it
+        # about its share, 1/4 of the starts
+        def stream(db, k, clock):
+            while db.execute("SELECT COUNT(*) FROM campaign WHERE status='active' AND name LIKE 'fresh%' AND "
+                             "EXISTS (SELECT 1 FROM unit WHERE campaign=name AND state='pending')").fetchone()[0] < 3:
+                camp(db, f'fresh{k}_{clock}', 2, t=clock); clock += 0.001
+        long_ = {}
+        for rule in ('finished', 'recent'):
+            db = fresh(rule); camp(db, 'long', 0, done=500, rep=True, t=0)
+            long_[rule] = run(db, 4, 300, stream).get('long', 0)
+        assert long_['finished'] <= 2 and long_['recent'] >= 60, long_     # of 300 + 3
+        db = fresh(None); assert tasks.fair_rule(db) == 'recent'             # the default
+
+        # (b) group A = one campaign, group B = the same work split into 4 campaigns: equal shares (control: no groups, B 4/5)
+        for grouped in (True, False):
+            db = fresh(None); camp(db, 'a', 400, group='A' if grouped else None, t=1)
+            for i in range(4):
+                camp(db, f'b{i}', 100, group='B' if grouped else None, t=2 + i)
+            got = run(db, 3, 300)
+            a, b = got.get('a', 0), sum(v for k, v in got.items() if k.startswith('b'))
+            if grouped:
+                assert abs(a - b) <= 3, got
+                assert max(got[f'b{i}'] for i in range(4)) - min(got[f'b{i}'] for i in range(4)) <= 1, got   # round robin inside B
+            else:
+                assert b > 3 * a, got
+        db = fresh(None); camp(db, 'g', 1, group='G'); camp(db, 'g', 1)                     # an add without --group keeps it
+        assert db.execute("SELECT grp FROM campaign WHERE name='g'").fetchone()[0] == 'G'
+        camp(db, 'g', 1, group='none'); assert db.execute("SELECT grp FROM campaign WHERE name='g'").fetchone()[0] is None
+
+        # (c) priority still dominates: a high campaign that started a moment ago, with many running units, goes first
+        for rule in ('recent', 'finished'):
+            db = fresh(rule); camp(db, 'hi', 50, prio='high', done=10 ** 6); camp(db, 'lo', 50, prio='normal')
+            got = run(db, 4, 40)
+            assert got == {'hi': 40 + 3}, got
+
+        # (d) a database of the old schema, with a running unit: connect() adds the columns in place (rows kept, the
+        # running unit's start becomes last_start), twice is harmless, and the old dispatcher's query still runs on it
+        tasks.DIR = tempfile.mkdtemp(prefix='pkfair_')
+        old = sqlite3.connect(os.path.join(tasks.DIR, 'tasks.sqlite')); old.executescript(OLD_SCHEMA)
+        old.execute("INSERT INTO campaign(name, prio, status, t0, units) VALUES ('x', 1, 'active', 5, 7)")
+        old.execute("INSERT INTO unit(campaign, cmd, cwd, state, t0) VALUES ('x', '[]', '/', 'running', 123.0)")
+        old.execute("INSERT INTO unit(campaign, cmd, cwd, state) VALUES ('x', '[]', '/', 'pending')"); old.commit(); old.close()
+        db = tasks.connect(); tasks.connect()
+        cols = {r[1] for r in db.execute('PRAGMA table_info(campaign)')}
+        assert {'grp', 'last_start'} <= cols and 'tq' in {r[1] for r in db.execute('PRAGMA table_info(unit)')}, cols
+        assert db.execute("SELECT units, last_start, grp FROM campaign WHERE name='x'").fetchone() == (7, 123.0, None)
+        assert tasks._pick(db, 10 ** 10)[:2] == ('x', 2)
+        assert db.execute(OLD_PICK, (10 ** 10,)).fetchone() == ('x',)
+        db.execute("INSERT INTO unit(campaign, cmd, cwd, state) VALUES ('x', '[]', '/', 'pending')")    # an old add: no tq
+        assert db.execute("SELECT COUNT(*) FROM unit WHERE tq IS NULL").fetchone()[0] == 3
+    finally:
+        tasks.DIR = keep
+    print('tasks fairness: ok', long_)
+
+
 def main():
+    fairness()
     t('limit', '0')                            # nothing starts until all three wait
     for c, prio in (('lo', 'low'), ('no', 'normal'), ('hi', 'high')):
         t('add', c, '--prio', prio, '--', *stamp(c))

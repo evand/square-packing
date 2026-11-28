@@ -16,6 +16,8 @@ a new high-priority campaign takes each slot as a unit ends.
   python3 pk/tasks.py resume CAMPAIGN                      after a failure pause
   python3 pk/tasks.py limit [N]                            slots (default 16); `limit 0` drains for timing runs
   python3 pk/tasks.py cap CAMPAIGN [--run N] [--pending M]  per-campaign caps ('none' removes one; shown in ls)
+  python3 pk/tasks.py fair [--rule recent|finished]        fairness view of active campaigns; --rule sets the tie-break
+  add / repeat ... --group NAME                            campaigns of one group share as one ('none' removes it)
 
 Rules.  A unit starts while running units + outside load < limit.  Outside load = runnable threads (/proc/loadavg)
 minus running units and NOISE, smoothed: renders, long `jobs.py start` runs and everything else make the pool start fewer units.
@@ -28,8 +30,17 @@ Campaign caps (11-17): `--run N` = at most N running units of that campaign (def
 to the next campaign); `--pending M` = at most M pending units: an `add` beyond it drops the oldest pending units (a
 line in runs/tasks/<campaign>/log says how many), so a producer that queues faster than its cap lets run keeps only
 its newest work.  Both are stored on the campaign row and survive later `add` / `repeat` calls.
-Next unit: highest priority, then the campaign with the fewest running units, then fewest finished (equal priorities
-share evenly, also when slots free one at a time).
+Next unit (11-28): highest priority, then the group with the fewest running units, then the group whose last unit start
+is oldest (a group that never started counts from its creation time, so it joins the round where it arrived instead of
+jumping ahead of all), then the campaign's own last start, then the oldest campaign: round robin, with no memory of
+lifetime totals, so a long campaign is not starved by a stream of fresh ones.  A group (`--group NAME` on add
+/ repeat; stored on the campaign, kept by later calls without --group) makes its campaigns count as one for the running
+count and the last start, so splitting work into many campaigns does not take a larger share; a campaign without one
+is its own group.  The rule before 11-28 (per campaign: fewest running, then fewest finished = units + fails, groups
+ignored) stays selectable: `tasks.py fair --rule finished` (back: `--rule recent`, the default); it is a setting in the
+pool database, read at every pick, so it takes effect at once (on a dispatcher of this version: the dispatcher is one
+long-lived process, `tasks.py _dispatch`, and runs the code it started with).  `tasks.py fair` shows, per
+active campaign, its group, the group's running units, the time since its last unit start and its oldest queued unit.
 A command exits 75 for "nothing to do now": its campaign backs off, and a repeat campaign ends after IDLE_END s of
 that.  FAIL_STOP failures in a row pause a campaign.  Budgets are checked as units finish, so they can overrun slightly.
 A script that runs calls in parallel uses tasks.Executor (no private pools, 11-02): it stays an ordinary sleeping
@@ -63,6 +74,11 @@ CREATE TABLE IF NOT EXISTS unit(id INTEGER PRIMARY KEY, campaign TEXT, cmd TEXT,
 CREATE INDEX IF NOT EXISTS unit_state ON unit(state, campaign);
 CREATE TABLE IF NOT EXISTS ctl(key TEXT PRIMARY KEY, value REAL);
 """
+ADDED = (('campaign', 'every', 'REAL'), ('campaign', 'max_run', 'INT'), ('campaign', 'max_pending', 'INT'),
+         ('campaign', 'grp', 'TEXT'),          # 11-28: fairness group (NULL: the campaign alone)
+         ('campaign', 'last_start', 'REAL'),   # 11-28: time of its latest unit start (NULL: none yet)
+         ('unit', 'tq', 'REAL'))               # 11-28: time queued (NULL: queued by an older tasks.py)
+RULES = ('recent', 'finished')                # tie-break after the running count: ctl 'fair' = index (docstring)
 
 
 def connect():
@@ -70,15 +86,24 @@ def connect():
     db = sqlite3.connect(os.path.join(DIR, 'tasks.sqlite'), timeout=30, isolation_level=None)
     db.execute('PRAGMA journal_mode=WAL'); db.execute('PRAGMA synchronous=NORMAL')
     db.executescript(SCHEMA)
-    cols = {r[1] for r in db.execute('PRAGMA table_info(campaign)')}
-    for c, typ in (('every', 'REAL'), ('max_run', 'INT'), ('max_pending', 'INT')):
-        if c not in cols:
+    cols = {t: {r[1] for r in db.execute(f'PRAGMA table_info({t})')} for t in ('campaign', 'unit')}
+    for t, c, typ in ADDED:                          # new columns: ADD COLUMN only (no rebuild; safe under a live pool)
+        if c not in cols[t]:
             try:
-                db.execute(f'ALTER TABLE campaign ADD COLUMN {c} {typ}')
+                db.execute(f'ALTER TABLE {t} ADD COLUMN {c} {typ}')
             except sqlite3.OperationalError as e:      # another process added it first
                 if 'duplicate column' not in str(e):
                     raise
+            if c == 'last_start':                    # units running now count as starts
+                db.execute("UPDATE campaign SET last_start=(SELECT MAX(t0) FROM unit WHERE campaign=campaign.name "
+                           "AND state='running') WHERE status='active'")
+    db.execute('CREATE INDEX IF NOT EXISTS campaign_grp ON campaign(grp)')
     return db
+
+
+def fair_rule(db):
+    r = db.execute("SELECT value FROM ctl WHERE key='fair'").fetchone()
+    return RULES[int(r[0])] if r and 0 <= int(r[0]) < len(RULES) else RULES[0]
 
 
 def limit(db):
@@ -96,21 +121,36 @@ def runnable():
 def _pick(db, now, urgent=False):
     """-> (campaign, unit id or None, repeat cmd, cwd) of the next unit, or None.  urgent: only `now` campaigns, and a
     repeat one only while it has no running unit (the over-limit start, see dispatch)"""
+    own_run = "(SELECT COUNT(*) FROM unit WHERE campaign=c.name AND state='running')"
+    if fair_rule(db) == 'finished':                  # before 11-28: per campaign, then lifetime units + fails
+        order = f"{own_run}, units + fails, t0"
+    else:                                            # per group: running units, then least recently started
+        order = (f"CASE WHEN c.grp IS NULL THEN {own_run} ELSE (SELECT COUNT(*) FROM unit r JOIN campaign g ON "
+                 "g.name=r.campaign WHERE r.state='running' AND g.grp=c.grp) END, "
+                 "CASE WHEN c.grp IS NULL THEN COALESCE(c.last_start, c.t0) ELSE (SELECT COALESCE(MAX(g.last_start), "
+                 "MIN(g.t0)) FROM campaign g WHERE g.grp=c.grp) END, COALESCE(c.last_start, c.t0), t0")
     return db.execute(
-        "SELECT name, (SELECT MIN(id) FROM unit WHERE campaign=name AND state='pending') u, repeat, cwd FROM campaign "
+        "SELECT name, (SELECT MIN(id) FROM unit WHERE campaign=name AND state='pending') u, repeat, cwd FROM campaign c "
         "WHERE status='active' AND next_t<=? AND (u IS NOT NULL OR repeat IS NOT NULL) "
         "AND NOT (every IS NOT NULL AND EXISTS (SELECT 1 FROM unit WHERE campaign=name AND state='running')) "   # --every: one at a time, even when a unit hangs past the interval
         "AND (max_run IS NULL OR (SELECT COUNT(*) FROM unit WHERE campaign=name AND state='running') < max_run) "   # cap --run
         + (f"AND prio<={PRIO['now']} AND (u IS NOT NULL OR NOT EXISTS (SELECT 1 FROM unit WHERE campaign=name AND state='running')) "
            if urgent else "") +
-        "ORDER BY prio, "
-        "(SELECT COUNT(*) FROM unit WHERE campaign=name AND state='running'), units + fails, t0 LIMIT 1", (now,)).fetchone()
+        f"ORDER BY prio, {order} LIMIT 1", (now,)).fetchone()
+
+
+def _claim(db, name, uid, pid, t):
+    """the bookkeeping of a unit start"""
+    db.execute("UPDATE unit SET state='running', pid=?, t0=? WHERE id=?", (pid, t, uid))
+    db.execute('UPDATE campaign SET last_start=? WHERE name=?', (t, name))
+    db.execute('UPDATE campaign SET next_t=?+every WHERE name=? AND every IS NOT NULL', (time.time(), name))
 
 
 def _launch(db, pick, urgent=False):
     name, uid, rep, cwd = pick
     if uid is None:
-        uid = db.execute("INSERT INTO unit(campaign, cmd, cwd, state) VALUES (?,?,?,'pending')", (name, rep, cwd)).lastrowid
+        uid = db.execute("INSERT INTO unit(campaign, cmd, cwd, state, tq) VALUES (?,?,?,'pending',?)",
+                         (name, rep, cwd, time.time())).lastrowid
     cmd, cwd = db.execute('SELECT cmd, cwd FROM unit WHERE id=?', (uid,)).fetchone()
     d = os.path.join(DIR, name); os.makedirs(d, exist_ok=True)
     t_l = time.time()                                # unit ids are reused after DELETE: the launch time makes the unit-log
@@ -123,8 +163,7 @@ def _launch(db, pick, urgent=False):
                                  start_new_session=True, env=env)
         except OSError as e:                         # a command that cannot start is a failed unit
             out.write(f'cannot start: {e}\n'); _finish(db, uid, name, 127, 0.0, 0.0); return None
-    db.execute("UPDATE unit SET state='running', pid=?, t0=? WHERE id=?", (p.pid, t_l, uid))
-    db.execute('UPDATE campaign SET next_t=?+every WHERE name=? AND every IS NOT NULL', (time.time(), name))
+    _claim(db, name, uid, p.pid, t_l)
     return p, uid, name, time.time(), urgent
 
 
@@ -261,22 +300,25 @@ def ensure_dispatcher():
 
 # ------------------------------------------------------------------ commands
 
-def _campaign(db, name, prio, cwd, rep=None, budget=None, every=None):
-    db.execute("INSERT INTO campaign(name, prio, repeat, cwd, budget_h, every, status, t0) VALUES (?,?,?,?,?,?,'active',?) "
+def _campaign(db, name, prio, cwd, rep=None, budget=None, every=None, group=None):
+    """group: None keeps the campaign's group, 'none' removes it"""
+    db.execute("INSERT INTO campaign(name, prio, repeat, cwd, budget_h, every, status, t0, grp) VALUES (?,?,?,?,?,?,'active',?,?) "
                "ON CONFLICT(name) DO UPDATE SET prio=excluded.prio, repeat=excluded.repeat, cwd=excluded.cwd, "
                "budget_h=excluded.budget_h, every=excluded.every, next_t=0, "
+               "grp=CASE WHEN ? IS NULL THEN grp ELSE excluded.grp END, "
                "status=CASE status WHEN 'paused' THEN 'paused' ELSE 'active' END, note=CASE status WHEN 'paused' THEN note END",
-               (name, PRIO[prio], rep, cwd, budget, every, time.time()))
+               (name, PRIO[prio], rep, cwd, budget, every, time.time(), None if group in (None, 'none') else group, group))
     db.execute("UPDATE campaign SET last_work=? WHERE name=?", (time.time(), name))
 
 
-def add(name, cmds, prio='normal', cwd=None):
+def add(name, cmds, prio='normal', cwd=None, group=None):
     """queue units (each a list of arguments) in a campaign -> how many"""
     db = connect(); cwd = os.path.abspath(cwd or os.getcwd())
     db.execute('BEGIN IMMEDIATE')
-    _campaign(db, name, prio, cwd)
-    db.executemany("INSERT INTO unit(campaign, cmd, cwd, state) VALUES (?,?,?,'pending')",
-                   [(name, json.dumps(c), cwd) for c in cmds])
+    _campaign(db, name, prio, cwd, group=group)
+    tq = time.time()
+    db.executemany("INSERT INTO unit(campaign, cmd, cwd, state, tq) VALUES (?,?,?,'pending',?)",
+                   [(name, json.dumps(c), cwd, tq) for c in cmds])
     mp = db.execute('SELECT max_pending FROM campaign WHERE name=?', (name,)).fetchone()[0]
     drop = 0
     if mp is not None:                               # cap --pending: keep the newest mp pending units
@@ -293,9 +335,9 @@ def add(name, cmds, prio='normal', cwd=None):
     return len(cmds)
 
 
-def repeat(name, cmd, budget=None, prio='low', cwd=None, every=None):
+def repeat(name, cmd, budget=None, prio='low', cwd=None, every=None, group=None):
     db = connect()
-    _campaign(db, name, prio, os.path.abspath(cwd or os.getcwd()), json.dumps(cmd), budget, every)
+    _campaign(db, name, prio, os.path.abspath(cwd or os.getcwd()), json.dumps(cmd), budget, every, group)
     ensure_dispatcher()
 
 
@@ -363,6 +405,34 @@ def ls(show_done=5):
     run = db.execute("SELECT COUNT(*) FROM unit WHERE state='running'").fetchone()[0]
     cap, outside = limit(db), max(0, runnable() - run)
     print(f'limit {cap}; running units {run}; outside load ~{outside}; idle ~{max(0, cap - run - outside)}')
+
+
+def _age(s):
+    return '-' if s is None else f'{s:.0f}s' if s < 120 else f'{s / 60:.0f}m' if s < 7200 else f'{s / 3600:.1f}h'
+
+
+def fair():
+    """per active campaign: group, running units (own / group), time since its last unit start, oldest queued unit"""
+    db = connect(); now = time.time()
+    rows = db.execute("SELECT name, prio, grp, repeat IS NOT NULL, units + fails, COALESCE(last_start, "
+                      "(SELECT MAX(t0) FROM unit WHERE campaign=c.name AND state='running')), "
+                      "(SELECT COUNT(*) FROM unit WHERE campaign=c.name AND state='running'), "
+                      "CASE WHEN grp IS NULL THEN NULL ELSE (SELECT COUNT(*) FROM unit r JOIN campaign g ON g.name=r.campaign "
+                      "WHERE r.state='running' AND g.grp=c.grp) END, "
+                      "(SELECT COUNT(*) FROM unit WHERE campaign=c.name AND state='pending'), "
+                      "(SELECT MIN(tq) FROM unit WHERE campaign=c.name AND state='pending'), "
+                      "(SELECT COUNT(*) FROM unit WHERE campaign=c.name AND state='pending' AND tq IS NULL) "
+                      "FROM campaign c WHERE status='active' ORDER BY prio, COALESCE(grp, name), name").fetchall()
+    names = {v: k for k, v in PRIO.items()}
+    print(f'rule {fair_rule(db)}')
+    print(f'{"campaign":24s} {"prio":6s} {"group":16s} {"run":>4s} {"g.run":>5s} {"units":>7s} {"last start":>10s} '
+          f'{"queued":>7s} {"oldest wait":>11s}')
+    for name, prio, grp, rep, n, ls_, run, grun, q, tq, old in rows:
+        wait = 'repeat' if rep and not q else _age(now - tq) + ('+' if old else '') if tq is not None else '?' if q else '-'
+        print(f'{name:24s} {names.get(prio, str(prio)):6s} {grp or "-":16s} {run:4d} {"-" if grun is None else grun:>5} '
+              f'{n:7d} {_age(None if ls_ is None else now - ls_):>10s} {q:7d} {wait:>11s}')
+    print("last start: time since the campaign's latest unit start ('-': none recorded); oldest wait: age of its oldest "
+          "queued unit ('?': queued by an older tasks.py, '+': some are)")
 
 
 # ------------------------------------------------------------------ calls from a running script
@@ -546,10 +616,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest='cmd', required=True)
     p = sp.add_parser('add'); p.add_argument('name'); p.add_argument('--prio', default='normal', choices=PRIO)
-    p.add_argument('--cwd'); p.add_argument('--file')
+    p.add_argument('--cwd'); p.add_argument('--file'); p.add_argument('--group')
     p = sp.add_parser('repeat'); p.add_argument('name'); p.add_argument('--budget', type=float); p.add_argument('--every', type=float)
-    p.add_argument('--prio', default='low', choices=PRIO); p.add_argument('--cwd')
+    p.add_argument('--prio', default='low', choices=PRIO); p.add_argument('--cwd'); p.add_argument('--group')
     sp.add_parser('ls')
+    p = sp.add_parser('fair'); p.add_argument('--rule', choices=RULES)
     p = sp.add_parser('wait'); p.add_argument('name')
     p = sp.add_parser('cancel'); p.add_argument('name'); p.add_argument('--kill', action='store_true')
     p = sp.add_parser('resume'); p.add_argument('name')
@@ -567,13 +638,17 @@ def main():
             cmds = [shlex.split(l) for l in lines if l.strip()]
         else:
             cmds = [argv] if argv else sys.exit('usage: tasks.py add CAMPAIGN -- CMD ARGS...')
-        print(f'{a.name}: {add(a.name, cmds, a.prio, a.cwd)} units queued')
+        print(f'{a.name}: {add(a.name, cmds, a.prio, a.cwd, a.group)} units queued')
     elif a.cmd == 'repeat':
         if not argv or not (a.budget or a.every):
             sys.exit('usage: tasks.py repeat CAMPAIGN --budget CPU_H | --every SECONDS -- CMD ARGS...')
-        repeat(a.name, argv, a.budget, a.prio, a.cwd, a.every)
+        repeat(a.name, argv, a.budget, a.prio, a.cwd, a.every, a.group)
     elif a.cmd == 'ls':
         ls()
+    elif a.cmd == 'fair':
+        if a.rule:
+            connect().execute("INSERT OR REPLACE INTO ctl VALUES ('fair', ?)", (RULES.index(a.rule),))
+        fair()
     elif a.cmd == 'wait':
         st = wait(a.name); print(f'{a.name}: {st}'); sys.exit(st == 'paused')
     elif a.cmd == 'cancel':
