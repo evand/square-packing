@@ -1101,8 +1101,17 @@ def run_source(u):
                 # '_' settings are for parent moves (source builds have no move-log row)
                 **{k: v for r in lg for k, v in (r.get('info') or {}).items()
                    if k.startswith('_') and isinstance(v, (int, float, str, bool))})
-    if len(json.dumps(info, default=str)) > 1900:                    # record() cuts info at 2000: drop prm first
-        info.pop('prm')
+    # 11-29: a stage's declared log_info keys, as a parent move's move-log row keeps them ('info.KEY'; first occurrence
+    # in the chain), so a build's own provenance (e.g. what it was assembled from) is in its unit row
+    logk = []
+    for r in lg:
+        for k in getattr(S.STAGES.get(r.get('stage')), 'log_info', ()):
+            if k in (r.get('info') or {}) and 'info.' + k not in info and k not in info:   # parent / donors / '_' keys: above
+                info['info.' + k] = r['info'][k]; logk.append('info.' + k)
+    if len(json.dumps(info, default=str)) > 1900:                    # record() cuts info at 2000: drop prm first, then
+        info.pop('prm', None)                                        # the declared keys, last declared first
+        while logk and len(json.dumps(info, default=str)) > 1900:
+            info.pop(logk.pop())
     return dict(status='done', apps=[dict(s=s1, cpu=round(cpu() - t, 2), win=win)], children=children, info=info)
 
 
