@@ -104,6 +104,8 @@ def stage(_name, _kind, status='default', evidence='', log_info=(), provides=Non
 #   hole     removed  State.meta['ruined'] lists the squares removed since the last fill (their poses before removal),
 #                     current for this count and region (mark_removed / removed below; drop() sets it)
 #            region   State.region holds rectangles where the deficit goes
+#            cands    State.meta['cands'] holds candidate squares [(x, y, deg, group), ...] a stage offers the next
+#                     fill (candidates crossing the stage boundary; a fill consumes them)
 #            (box)    derived, for needs only: a deficit with neither, i.e. no locality (a fill over the whole box)
 #   feas     F        feasible (max SAT depth <= FEAS_PEN), or the stage reports failure
 #            I        may be infeasible
@@ -120,7 +122,7 @@ def stage(_name, _kind, status='default', evidence='', log_info=(), provides=Non
 # function of the stage's parameters (defaults overlaid with the chain's fixed values; a drawn value is its space tuple).
 # The chain's dn (ctx n vs the parent) is the campaign's, not a stage's; a stage's n effect is its count fact.
 
-AXES = (('count', ('count', 'deficit', 'surplus')), ('hole', ('removed', 'region')), ('feas', ('F', 'I')),
+AXES = (('count', ('count', 'deficit', 'surplus')), ('hole', ('removed', 'region', 'cands')), ('feas', ('F', 'I')),
         ('relaxed', ('relaxed', 'settled', 'raw')))
 FACTS = {f: ax for ax, fs in AXES for f in fs}
 UNKNOWN = dict(count=None, hole=None, feas=None, relaxed=None)
@@ -225,7 +227,8 @@ def facts_of(st, n=None, feas=False):
     if st is None:
         return dict(UNKNOWN)
     c = None if n is None else 'count' if st.p.n == n else 'deficit' if st.p.n < n else 'surplus'
-    hole = frozenset(({'region'} if st.region else set()) | ({'removed'} if removed(st) is not None else set()))
+    hole = frozenset(({'region'} if st.region else set()) | ({'removed'} if removed(st) is not None else set())
+                     | ({'cands'} if st.meta and st.meta.get('cands') else set()))
     f = None
     if feas:
         f = 'F' if st.p.max_pen() <= FEAS_PEN else 'I'
@@ -392,7 +395,7 @@ def _recreate(pname):
         m = ctx['n'] - st.p.n
         X, extra = f(st.p.s, st.p.sq, m, rng, st.region, **P)
         new = len(X) - st.p.n
-        meta = {k: v for k, v in st.meta.items() if k != 'ruined'}         # the hole is filled
+        meta = {k: v for k, v in st.meta.items() if k not in ('ruined', 'cands')}   # the hole is filled
         return State(Packing(st.p.s, X), np.r_[st.frozen, np.zeros(new, bool)], None, meta), \
             dict(added=int(new), pen=round(FL.packing_pen(st.p.s, X), 6), **{k: v for k, v in extra.items() if k != 'angles'})
     run.__doc__ = f.__doc__
