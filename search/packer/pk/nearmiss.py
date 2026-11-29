@@ -193,7 +193,8 @@ def scan(db, frontier, thr=THR, nmin=NMIN, nmax=NMAX, ns=None, ids=None, per_n=P
 def enqueue(st, items, note=None):
     """items from scan -> nearmiss rows (status queued) + tag 'nearmiss'.  Returns the number added."""
     k = 0
-    for c in items:
+    st.db.commit()      # 11-24: end the scan's read transaction; upgrading a stale WAL snapshot to a write fails at
+    for c in items:     # once with "database is locked" (no busy wait) whenever another process wrote meanwhile
         cur = st.db.execute('INSERT OR IGNORE INTO nearmiss(packing,n,s,frontier,gap,origin,status,added,updated,note) '
                             "VALUES (?,?,?,?,?,?,'queued',?,?,?)",
                             (c['packing'], c['n'], c['s'], c['frontier'], c['gap'], c.get('origin'), now(), now(), note))
