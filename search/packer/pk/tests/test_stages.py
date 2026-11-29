@@ -1,5 +1,5 @@
-"""Contract of pk/stages.py (10-22): every registered stage logs all its parameters, is deterministic for a seed, and
-leaves frozen squares where they were.  A new stage is covered by registering it (no test to write; a plugin stage that
+"""Contract of pk/stages.py (10-22): every registered stage logs all its parameters, is deterministic for a seed,
+leaves frozen squares where they were and (11-29) does what its declared facts say (contract()).  A new stage is covered by registering it (no test to write; a plugin stage that
 needs a particular start names its chain in the plugin's TEST_STARTS, or (chain, start n, ctx n)).  Plugins load as usual (PK_PLUGINS= skips them).
 
   python3 pk/tests/test_stages.py            (needs target/release/fq and anneal; PK_FQ overrides fq)
@@ -62,11 +62,78 @@ def check(name):
     if st0 is not None and st0.frozen.any() and f.kind in ('recreate', 'relax', 'constrain') and name != 'constrain.release':
         k = int(st0.frozen.sum())
         assert np.allclose(a.p.sq[:k], st0.p.sq[:k], atol=1e-9) or row_failed(ra), (name, 'moved frozen squares')
-    return 'ok'
+    return contract(name, st0, a, ra, ctx_n)
+
+
+def contract(name, st0, out, row, ctx_n):
+    """11-29: the stage's declared facts (pk/stages.py "declared facts") against what it did on its test start:
+    every declared count / hole / F fact must hold in the output (unless the stage reported failure).  -> 'ok',
+    'ok (undeclared)' or 'ok (start lacks NEED)' (the test start cannot exercise the declaration); a mismatch asserts"""
+    if not S.declared(name):
+        return 'ok (undeclared)'
+    f = S.STAGES[name]
+    if f.kind == 'relax' and st0 is not None and st0.frozen.all():
+        # the shared start freezes every square (fq then returns a meaningless side): a relax's facts are read on the
+        # released, filled start instead
+        st0 = S.run_stage('constrain.release', {}, filled(), random.Random(1), dict(n=N))[0]
+        out, row = S.run_stage(name, {}, st0, random.Random(5), dict(n=ctx_n))
+    before = S.facts_of(st0, ctx_n, feas=True)
+    unmet = [nd for nd in (S._decl(f, 'needs', S._params(name, row['params'])) or ()) if S.need_met(nd, before) is False]
+    if unmet:
+        return f'ok (start lacks {unmet[0]})'
+    if row_failed(row):
+        return 'ok (failed on its start)'
+    exp = S.apply_facts(name, row['params'], before)
+    got = S.facts_of(out, ctx_n, feas=True)
+    bad = []
+    if exp['count'] is not None and exp['count'] != got['count']:
+        bad.append(f"count {exp['count']} declared, {got['count']} found ({out.p.n} squares, ctx n {ctx_n})")
+    for h in exp['hole'] or ():
+        if h not in got['hole']:
+            bad.append(f'{h} declared, absent' + (" (meta['ruined'] missing or stale)" if h == 'removed' else ''))
+    if exp['feas'] == 'F' and got['feas'] != 'F':
+        bad.append(f'F declared (or kept from a feasible start), max pen {out.p.max_pen():.2e}')
+    assert not bad, (name, 'facts: ' + '; '.join(bad))
+    extra = sorted(set(got['hole']) - set(exp['hole'] or ()))
+    return 'ok' + (f" (also {'+'.join(extra)})" if extra else '')
 
 
 def row_failed(r):
     return bool(r['info'].get('failed'))
+
+
+def check_chains():
+    """check_chain on a few public chains: what must pass passes, what must be rejected is (11-29)"""
+    bad = []
+    ok = ['recreate.bestofK(K=4) | relax.round.15c | constrain.release', 'gen.random | relax.round.15c | perturb.kick']
+    for c in ok:
+        r = S.check_chain(c, dict(n=N), start() if c.startswith('recreate') else None)
+        if r.errors:
+            bad.append(f'check_chain rejected {c!r}: {r.errors}')
+    r = S.check_chain('grow.add | relax.round.15c', dict(n=N), S.PARENT)
+    if not r.errors:
+        bad.append('check_chain accepted grow.add with no deficit')
+    # the opt-out: a stage that needs a located hole is rejected on a box deficit, and runs with check=False
+    S.STAGES.pop('test.needs_hole', None)
+
+    @S.stage('test.needs_hole', 'constrain', provides=(), needs=('removed|region',))
+    def needs_hole(st, rng, ctx):
+        return st, {}
+    try:
+        f = filled(); box = S.State(Packing(f.p.s, f.p.sq[3:]))
+        if S.check_chain('test.needs_hole', dict(n=N), box).ok:
+            bad.append('check_chain accepted a needs-region stage on a box deficit')
+        if not S.check_chain('test.needs_hole', dict(n=N), start()).ok:
+            bad.append('check_chain rejected a needs-region stage on a region')
+        S.run_chain('test.needs_hole', dict(n=N), 1, st=box, check=False)
+        try:
+            S.run_chain('test.needs_hole', dict(n=N), 1, st=box)
+            bad.append('run_chain ran a rejected chain')
+        except S.ChainTypeError:
+            pass
+    finally:
+        S.STAGES.pop('test.needs_hole', None)
+    return bad
 
 
 def main():
@@ -81,6 +148,7 @@ def main():
     for k, v in res.items():
         print(f'{k:24s} {v}')
     bad = [k for k, v in res.items() if v.startswith(('FAIL', 'ERROR'))]
+    bad += check_chains()
     # the frozen guard: perturb stages refuse frozen squares
     try:
         S.run_stage('perturb.kick', {}, start(), random.Random(1), dict(n=N)); bad.append('perturb.kick accepted frozen squares')

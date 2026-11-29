@@ -511,6 +511,10 @@ def _p_farthest(S, sq, m, rng, region, **P):
     return np.vstack([np.asarray(sq, float)] + ([np.array(add)] if add else [])), {}
 
 
+# declared facts for recreate.<placer> (pk/stages.py; default: fills to ctx n): fillfast adds at most m, as many as fit
+_p_exact.provides = _p_greedy.provides = ('count?', 'I', 'raw')
+
+
 @placer('uniform')
 def _p_uniform(S, sq, m, rng, region, **P):
     """centres U(0.5, s - 0.5)^2, angles U(0, 90); ignores the region"""
@@ -559,6 +563,9 @@ def _p_blf(S, sq, m, rng, region, **P):
     """bottom-left-fill uprights from one corner"""
     add = blf_uprights(S, sq, rng, P['corner'], P['order'], P['h'], m)
     return np.vstack([np.asarray(sq, float)] + ([np.array(add)] if add else [])), dict(room=len(add))
+
+
+_p_blf.provides = ('count?', 'I', 'raw')          # declared facts: fills from a corner as far as room allows
 
 
 # ================================================================== relax + the one entry point

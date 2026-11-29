@@ -38,7 +38,8 @@ copying coordinates.  Store: runs/store.sqlite (env PK_STORE overrides).
                                            [--requires F,F] [--asof ISO]; ARM = CHAIN | 'dn=D: CHAIN' | @MOVE
                                            paired test on store parents, every application a pool unit + move-log row;
                                            pk.py try --report X (pk/lab.py)
-  pk.py stages [KIND] [--status lab] [--md]   stage registry with status, evidence and move-log use
+  pk.py stages [KIND] [--status lab] [--md]   stage registry with status, evidence, declared facts and move-log use
+  pk.py stages --follow X | --precede X | --slot X | --check CHAIN [--dn D]   where a stage can go (declared facts)
   pk.py ingest [--apply] [--since ISO] [--no-fresh | --fresh-later];  pk.py ingest --fresh-pending   sync-register + watch --apply + fresh.py since
                                            the last ingest -> near-miss queue (pk/ingest.py; dry run without --apply)
 """
@@ -145,6 +146,12 @@ def main():
     p = sp.add_parser('stages', help='every stage: kind, status, parameter space, evidence, what it does, move-log use (pk/lab.py)')
     p.add_argument('kind', nargs='?'); p.add_argument('--status', choices=['lab', 'default', 'retired'])
     p.add_argument('--md', action='store_true', help='markdown table (the move registry)')
+    p.add_argument('--follow', metavar='STAGE', help='which stages can follow STAGE (declared facts, 11-29)')
+    p.add_argument('--precede', metavar='STAGE', help='which stages can precede STAGE')
+    p.add_argument('--slot', metavar='STAGE', help="which registered chains (move log, chain families) could take STAGE in their slot of its kind")
+    p.add_argument('--top', type=int, default=40)
+    p.add_argument('--check', metavar='CHAIN', help='check_chain one chain (from a store parent; --dn D for ctx n = parent n + D)')
+    p.add_argument('--dn', type=int, default=0)
     p = sp.add_parser('try', help='paired test of chains vs a control on store parents, logged move by move (pk/lab.py)')
     p.add_argument('chains', nargs='*'); p.add_argument('--report', metavar='NAME')
     p.add_argument('--ns', help='parent n, comma separated'); p.add_argument('--best', type=int, default=4, help='parents per n')
@@ -182,7 +189,21 @@ def main():
         return
     if a.cmd == 'stages':                                       # the store read-only (move-log use)
         from pk import lab
-        print(lab.stage_table(lab.stage_rows(a.status, a.kind, spath), a.md))
+        if a.follow or a.precede:
+            print(lab.neighbour_table(a.follow or a.precede, 'follow' if a.follow else 'precede', a.status, spath))
+        elif a.slot:
+            print(lab.slot_fit(a.slot, spath, a.top))
+        elif a.check:
+            from pk import stages as S
+            st = lab.starts()['dn=0' if a.dn == 0 else 'dn>0' if a.dn > 0 else 'dn<0']
+            c = S.check_chain(a.check, None, st)
+            for r in c.rows:
+                print(f"{r['stage']:24s} {S.show(r['before']):32s} -> {S.show(r['after']):32s}"
+                      + ('' if r['declared'] else '  (undeclared)') + ''.join(f'  [{nd}: {v}]' for nd, v in r['needs']))
+            print('errors: ' + ('; '.join(c.errors) or 'none') + ('\nwarnings: ' + '; '.join(c.warnings) if c.warnings else '')
+                  + ('\nunknown: ' + '; '.join(c.unknown) if c.unknown else ''))
+        else:
+            print(lab.stage_table(lab.stage_rows(a.status, a.kind, spath), a.md))
         return
     if a.cmd == 'try':
         from pk import lab

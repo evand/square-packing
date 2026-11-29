@@ -306,6 +306,7 @@ def stage_rows(status=None, kind=None, path=None):
             continue
         a = use.get(nm, [0, 0, 0.0, ''])
         out.append(dict(name=nm, kind=f.kind, status=st_, evidence=getattr(f, 'evidence', ''),
+                        facts=decl_str(nm),
                         params=', '.join(f'{k}={v}' for k, v in f.space.items()),
                         doc=((f.__doc__ or '').strip().splitlines() or [''])[0], apps=a[0], children=a[1],
                         cpu_h=a[2] / 3600, last=a[3][:10]))
@@ -315,15 +316,199 @@ def stage_rows(status=None, kind=None, path=None):
 def stage_table(rows_, md=False):
     if md:
         cell = lambda x: str(x).replace('|', '\\|')
-        out = ['| stage | kind | status | params | evidence | what | apps | children | CPU-h | last used |',
-               '|---|---|---|---|---|---|---|---|---|---|']
-        out += [f"| `{r['name']}` | {r['kind']} | {r['status']} | {cell(r['params'])} | {cell(r['evidence'])} | "
+        out = ['| stage | kind | status | facts | params | evidence | what | apps | children | CPU-h | last used |',
+               '|---|---|---|---|---|---|---|---|---|---|---|']
+        out += [f"| `{r['name']}` | {r['kind']} | {r['status']} | {cell(r['facts'])} | {cell(r['params'])} | {cell(r['evidence'])} | "
                 f"{cell(r['doc'])} | {r['apps']} | {r['children']} | {r['cpu_h']:.1f} | {r['last']} |" for r in rows_]
         return '\n'.join(out)
     out = []
     for r in rows_:
         out.append(f"{r['kind']:9s} {r['name']:22s} {r['status']:7s} {r['apps']:7d} apps {r['children']:6d} ch "
                    f"{r['cpu_h']:7.1f} CPU-h {r['last']:10s} {r['doc'][:70]}")
+        out.append(f"{'':40s}facts: {r['facts']}")
         if r['params'] or r['evidence']:
             out.append(f"{'':40s}{r['params']}" + (f"  [{r['evidence']}]" if r['evidence'] else ''))
+    return '\n'.join(out)
+
+
+# ------------------------------------------------------------------ declared facts: where can a stage go (11-29)
+
+def decl_str(name):
+    """a stage's declaration as 'needs A, B -> provides X Y' ('undeclared'; 'f(params)' for a parameter function)"""
+    from . import stages as S
+    f = S.STAGES[name]
+    if not S.declared(name):
+        return 'undeclared'
+    pv = f.provides if not callable(f.provides) else S._decl(f, 'provides', S._params(name))
+    nd = f.needs if not callable(f.needs) else S._decl(f, 'needs', S._params(name))
+    return ((('needs ' + ', '.join(nd) + ' -> ') if nd else '') + ('provides ' + ' '.join(pv) if pv else 'passes through')
+            + (' (at defaults)' if callable(f.provides) or callable(f.needs) else ''))
+
+
+def starts():
+    """the start facts a chain runs from: a store parent at ctx n = its n (dn 0), above it (dn > 0), below (dn < 0)"""
+    from . import stages as S
+    return {'dn=0': S.PARENT, 'dn>0': dict(S.PARENT, count='deficit'), 'dn<0': dict(S.PARENT, count='surplus')}
+
+
+def _start_for(name):
+    """the first start (dn 0, > 0, < 0) under which name's hard needs are not unmet -> (label, facts)"""
+    from . import stages as S
+    f = S.STAGES[name]
+    for lab_, st in starts().items():
+        if f.kind == 'gen' or all(S.need_met(nd, st) is not False
+                                  for nd in (S._decl(f, 'needs', S._params(name)) or ()) if not nd.startswith('~')):
+            return lab_, st
+    return 'dn=0', S.PARENT
+
+
+def _verdict(name, facts):
+    """can stage name run on facts?  'yes' / 'no-op' (a soft need unmet) / 'no' (a hard need unmet) / '?' (unknown)"""
+    from . import stages as S
+    f = S.STAGES[name]
+    v = 'yes'
+    for nd in (S._decl(f, 'needs', S._params(name)) or ()):
+        r = S.need_met(nd, facts)
+        if r is False:
+            return 'no' if not nd.startswith('~') else 'no-op'
+        if r is None:
+            v = '?'
+    return v
+
+
+def neighbours(x, direction='follow', status=None):
+    """stages that can follow (or precede) stage x, by verdict -> {verdict: [stage]}.  follow: x runs from the first
+    start its needs allow (starts()), each other stage on x's output.  precede: each other stage from its own start,
+    x on its output.  gen stages are left out of 'follow' (they ignore the state)."""
+    from . import stages as S
+    out = {}
+    lab_, st = _start_for(x)
+    after_x = S.apply_facts(x, {}, st)
+    for y, f in sorted(S.STAGES.items()):
+        if y == x or (status and getattr(f, 'status', 'default') != status):
+            continue
+        if direction == 'follow':
+            if f.kind == 'gen':
+                continue
+            v = _verdict(y, after_x)
+        else:
+            v = _verdict(x, S.apply_facts(y, {}, _start_for(y)[1]))
+        out.setdefault(v, []).append(y)
+    return out, lab_, after_x
+
+
+def neighbour_table(x, direction='follow', status=None, path=None):
+    from . import stages as S
+    if x not in S.STAGES:
+        raise KeyError(f'unknown stage {x!r}')
+    res, lab_, after = neighbours(x, direction, status)
+    use = {r['name']: r for r in stage_rows(path=path)}
+    out = [f'# {x}: {decl_str(x)}', f'# start {lab_}: after {x}: {S.show(after)}' if direction == 'follow'
+           else f'# stages that can precede {x} (each from its own start)', '']
+    for v in ('yes', '?', 'no-op', 'no'):
+        if v not in res:
+            continue
+        out.append(f'{v} ({len(res[v])}):')
+        by = {}
+        for y in res[v]:
+            by.setdefault(S.STAGES[y].kind, []).append(y)
+        for k, ys in sorted(by.items()):
+            ys = sorted(ys, key=lambda y: -use.get(y, {}).get('apps', 0))
+            out.append(f'  {k:9s} ' + ', '.join(f"{y} ({use[y]['apps']})" if use.get(y, {}).get('apps') else y for y in ys))
+    return '\n'.join(out)
+
+
+def _skeleton(spec):
+    """stage names of a chain in order, a repeated block (keep-if-better cycles) shown once with its count"""
+    parts = [m.group(1) for m in (re.match(r'\s*([A-Za-z_][\w.]*)', q) for q in _split(spec)) if m]
+    for L in range(1, len(parts) // 2 + 1):
+        blk = parts[:L]
+        for sep in ([], ['constrain.best']):
+            unit = blk + sep
+            k = 0
+            while parts[k * len(unit):(k + 1) * len(unit)] == unit:
+                k += 1
+            rest = parts[k * len(unit):]
+            if k >= 2 and (rest == blk or not rest):
+                return ' | '.join(blk) + f'  (x{k + (1 if rest else 0)}' + (', constrain.best between)' if sep else ')')
+    return ' | '.join(parts)
+
+
+def _split(spec):
+    """a chain string split at top-level '|' (stage parameters are Python literals: no '|' inside brackets)"""
+    out, depth, cur = [], 0, ''
+    for ch in spec:
+        depth += ch in '([{' and 1 or ch in ')]}' and -1 or 0
+        if ch == '|' and depth == 0:
+            out.append(cur); cur = ''
+        else:
+            cur += ch
+    return out + [cur]
+
+
+def registered_chains(path=None, kind='recreate'):
+    """chains that name a stage of `kind`: every move-log mechanism (with applications, CPU-h, last use and the dn its
+    children show, else its logged dn) plus every chain family's arms (pk.product.FAMILIES) -> [dict]"""
+    from . import stages as S
+    out = []
+    try:
+        db = ro(path)
+        try:
+            R = db.execute("SELECT e.mechanism, COUNT(*), SUM(e.cpu_s), MAX(e.added), MAX(c.n - p.n), MIN(c.n - p.n), "
+                           "MAX(CAST(json_extract(CASE WHEN json_valid(e.params) THEN e.params ELSE '{}' END, '$.dn') AS INTEGER)) "
+                           "FROM expansion e JOIN packing p ON p.id = e.packing LEFT JOIN packing c ON c.id = e.child "
+                           "WHERE e.mechanism LIKE ? GROUP BY 1", (f'%{kind}.%',)).fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        R = []
+    for mech, k, cpu, last, dmax, dmin, dlog in R:
+        try:
+            steps = S.parse(mech)
+        except Exception:
+            continue                                    # a chain naming a stage that no longer exists
+        dn = dmax if dmax is not None and dmax == dmin else dlog if dlog is not None else None
+        out.append(dict(src='move log', chain=mech, steps=steps, apps=k, cpu_h=(cpu or 0) / 3600, last=(last or '')[:10], dn=dn))
+    try:
+        from . import product
+        for fam in product.FAMILIES.values():
+            for arm, ch in fam.arms(check=False).items():
+                out.append(dict(src=f'family {fam.name}', chain=ch, steps=S.parse(ch), apps=0, cpu_h=0.0, last='',
+                                dn=fam.dn, arm=arm))
+    except ImportError:
+        pass
+    return [r for r in out if any(S.STAGES[nm].kind == kind for nm, _ in r['steps'])]
+
+
+def slot_fit(x, path=None, top=40):
+    """which registered chains could take stage x in their `kind` slot (x's kind): each chain with every stage of that
+    kind replaced by x (its defaults), checked from the start its dn gives -> table grouped by chain skeleton"""
+    from . import stages as S
+    kind = S.STAGES[x].kind
+    st = starts()
+    groups = {}
+    for r in registered_chains(path, kind):
+        steps = [(x, {}) if S.STAGES[nm].kind == kind else (nm, kw) for nm, kw in r['steps']]
+        start = st['dn=0'] if r['dn'] == 0 else st['dn>0'] if (r['dn'] or 0) > 0 else st['dn<0'] if r['dn'] is not None else \
+            dict(S.PARENT, count=None)
+        c = S.check_chain(steps, None, start)
+        v = 'no' if c.errors else 'no-op' if c.warnings else '?' if c.unknown else 'yes'
+        why = (c.errors or c.warnings or c.unknown or [''])[0]
+        own = {nm for nm, _ in r['steps'] if S.STAGES[nm].kind == kind}
+        key = (_skeleton(r['chain']), r['dn'], v)
+        g = groups.setdefault(key, dict(apps=0, cpu_h=0.0, last='', chains=0, src=set(), why=why, own=set()))
+        g['apps'] += r['apps']; g['cpu_h'] += r['cpu_h']; g['last'] = max(g['last'], r['last']); g['chains'] += 1
+        g['src'].add(r['src'].split()[0]); g['own'] |= own
+    rows_ = sorted(groups.items(), key=lambda kv: (-kv[1]['apps'], kv[0]))
+    out = [f'# chains that name a {kind} stage, with it replaced by {x} ({decl_str(x)})', '',
+           '| fits | chain skeleton | dn | now uses | chains | apps | CPU-h | last | why not |', '|---|---|---|---|---|---|---|---|---|']
+    for (sk, dn, v), g in rows_[:top]:
+        out.append(f"| {v} | `{sk}` | {'' if dn is None else dn} | {', '.join(sorted(g['own']))} | {g['chains']} | "
+                   f"{g['apps']} | {g['cpu_h']:.1f} | {g['last']} | {g['why'] if v != 'yes' else ''} |")
+    tot = {}
+    for (sk, dn, v), g in groups.items():
+        t = tot.setdefault(v, [0, 0, 0.0]); t[0] += 1; t[1] += g['apps']; t[2] += g['cpu_h']
+    out += ['', 'totals: ' + '; '.join(f'{v}: {a} skeletons, {b} apps, {c:.1f} CPU-h' for v, (a, b, c) in sorted(tot.items()))]
+    if len(rows_) > top:
+        out.append(f'({len(rows_) - top} more skeletons: --top)')
     return '\n'.join(out)
