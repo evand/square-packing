@@ -11,13 +11,17 @@ a new high-priority campaign takes each slot as a unit ends.
   python3 pk/tasks.py repeat CAMPAIGN --budget CPU_H [--prio low] -- CMD ARGS...
   python3 pk/tasks.py repeat CAMPAIGN --every SECONDS [--prio ...] -- CMD   one at a time, no budget, keeps the pool up
   python3 pk/tasks.py ls                                   campaigns, slots, load
-  python3 pk/tasks.py wait CAMPAIGN                        until it ends (exit 1 if paused by failures)
-  python3 pk/tasks.py cancel CAMPAIGN [--kill]             drop what is pending; --kill also ends running units
-  python3 pk/tasks.py resume CAMPAIGN                      after a failure pause
+  python3 pk/tasks.py run CAMPAIGN --file LINES [--then 'READOUT CMD'] [--once] [--prio ...]   queue, wait, read out
+  python3 pk/tasks.py wait CAMPAIGN [CAMPAIGN ...] [--any] [--timeout S]   until it ends (exit 1 if paused by failures)
+  python3 pk/tasks.py wait CAMPAIGN ... --status           one line each, at once: the hand-back line
+  python3 pk/tasks.py cancel CAMPAIGN [--kill] [--drop]    hold what is pending; --kill also ends running units;
+                                                           --drop discards the pending (and held) units
+  python3 pk/tasks.py resume CAMPAIGN                      after a failure pause or a cancel (held units queue again)
   python3 pk/tasks.py limit [N]                            slots (default 16); `limit 0` drains for timing runs
   python3 pk/tasks.py cap CAMPAIGN [--run N] [--pending M]  per-campaign caps ('none' removes one; shown in ls)
   python3 pk/tasks.py fair [--rule recent|finished]        fairness view of active campaigns; --rule sets the tie-break
   add / repeat ... --group NAME                            campaigns of one group share as one ('none' removes it)
+  add / run / repeat ... --then 'CMD' --owner WHO         readout, owner (see "Run"); add / run --once: skip known lines
 
 Rules.  A unit starts while running units + outside load < limit.  Outside load = runnable threads (/proc/loadavg)
 minus running units and NOISE, smoothed: renders, long `jobs.py start` runs and everything else make the pool start fewer units.
@@ -45,6 +49,17 @@ A command exits 75 for "nothing to do now": its campaign backs off, and a repeat
 that.  FAIL_STOP failures in a row pause a campaign.  Budgets are checked as units finish, so they can overrun slightly.
 A script that runs calls in parallel uses tasks.Executor (no private pools, 11-02): it stays an ordinary sleeping
 process and every call is a unit (the function must be importable, as with spawn; see the class).
+Run (11-30).  `run` = `add` + `wait` + the readout, meant to be started as a background command by whoever needs the
+result.  It is restartable: kill it and run the same line again (`--once`: lines the campaign already has pending,
+running, held or finished ok are not queued again; identical lines count with their multiplicity; failed or killed
+ones are).  `--then CMD` registers the campaign's readout: it runs once per drain (the campaign done: no pending or
+running units), with cwd the packer directory, output in runs/tasks/<campaign>/readout.txt.  Whoever sees the drain
+first runs it: the blocking `run` / `wait` (in the foreground), `wait --status` (detached), or the dispatcher
+(detached; a dispatcher from before 11-30 does not).  Queuing new units starts a new drain.  Units keep running when
+the caller exits or hands back: the hand-back is the `wait NAME --status` line.  Owner: --owner, else $PK_OWNER,
+else $CLAUDE_CODE_SESSION_ID (never inside a pool unit).  A campaign with an owner or a readout, work or a due
+readout left, and no live `run` / `wait` on it is flagged ORPHAN in `ls` (tasks.orphans() for other tools).
+`cancel` keeps pending units as held (not run, not lost; `resume` or a new `add` queues them again); `--drop` deletes.
 Logs: runs/tasks/<campaign>/log (every unit, appended when it ends), u<id>.log (a failed unit's own output).
 """
 from __future__ import annotations
@@ -79,7 +94,27 @@ CREATE TABLE IF NOT EXISTS ctl(key TEXT PRIMARY KEY, value REAL);
 ADDED = (('campaign', 'every', 'REAL'), ('campaign', 'max_run', 'INT'), ('campaign', 'max_pending', 'INT'),
          ('campaign', 'grp', 'TEXT'),          # 11-28: fairness group (NULL: the campaign alone)
          ('campaign', 'last_start', 'REAL'),   # 11-28: time of its latest unit start (NULL: none yet)
-         ('unit', 'tq', 'REAL'))               # 11-28: time queued (NULL: queued by an older tasks.py)
+         ('unit', 'tq', 'REAL'),               # 11-28: time queued (NULL: queued by an older tasks.py)
+         ('campaign', 'ro_cmd', 'TEXT'),       # 11-30: readout command (docstring "Run")
+         ('campaign', 'owner', 'TEXT'),        # 11-30: who queued it (session id or --owner)
+         ('campaign', 'track', 'INT'),         # 11-30: 1: record ended units in `ended` (for --once)
+         ('campaign', 'ro_t', 'REAL'),         # 11-30: readout claimed at (NULL: not run in this drain)
+         ('campaign', 'ro_who', 'TEXT'),       # 11-30: process running it ('pid:start ticks')
+         ('campaign', 'ro_rc', 'INT'),         # 11-30: its exit status (NULL: running, or its runner died)
+         ('campaign', 'ro_end', 'REAL'))       # 11-30: when it ended
+# 11-30: tables and triggers created after the columns above.  The triggers record which units of a tracked campaign
+# ended and which of them ended ok, from the dispatcher's own statements (_finish deletes the running unit, then adds
+# rc==0 to units, in one transaction), so they work under a dispatcher that predates them.
+SCHEMA2 = """
+CREATE TABLE IF NOT EXISTS ended(id INTEGER PRIMARY KEY, campaign TEXT, cmd TEXT, ok INT, t REAL);
+CREATE INDEX IF NOT EXISTS ended_c ON ended(campaign, id);
+CREATE TABLE IF NOT EXISTS waiter(who TEXT, campaign TEXT, t REAL);
+CREATE TRIGGER IF NOT EXISTS unit_ended AFTER DELETE ON unit WHEN old.state='running'
+  AND EXISTS (SELECT 1 FROM campaign WHERE name=old.campaign AND track=1)
+  BEGIN INSERT INTO ended(campaign, cmd, t) VALUES (old.campaign, old.cmd, CAST(strftime('%s', 'now') AS REAL)); END;
+CREATE TRIGGER IF NOT EXISTS unit_ok AFTER UPDATE OF units ON campaign WHEN new.units > old.units AND new.track=1
+  BEGIN UPDATE ended SET ok=1 WHERE id=(SELECT MAX(id) FROM ended WHERE campaign=new.name); END;
+"""
 RULES = ('recent', 'finished')                # tie-break after the running count: ctl 'fair' = index (docstring)
 
 
@@ -100,6 +135,8 @@ def connect():
                 db.execute("UPDATE campaign SET last_start=(SELECT MAX(t0) FROM unit WHERE campaign=campaign.name "
                            "AND state='running') WHERE status='active'")
     db.execute('CREATE INDEX IF NOT EXISTS campaign_grp ON campaign(grp)')
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='unit_ok'").fetchone():
+        db.executescript(SCHEMA2)                    # IF NOT EXISTS throughout: concurrent first runs are fine
     return db
 
 
@@ -157,6 +194,8 @@ def _launch(db, pick, urgent=False):
     d = os.path.join(DIR, name); os.makedirs(d, exist_ok=True)
     t_l = time.time()                                # unit ids are reused after DELETE: the launch time makes the unit-log
     env = dict(os.environ, PYTHONUNBUFFERED='1', PK_JOB_NAME=name, PK_POOL_UNIT=pool_ref(name, uid, t_l))   # reference unique
+    for k in [k for k in env if k.startswith('CLAUDE') or k == 'PK_OWNER']:     # units are not owned by whoever
+        del env[k]                                                                  # started the dispatcher
     for v in THREAD_VARS:
         env.setdefault(v, '1')
     with open(os.path.join(d, f'u{uid}.log'), 'w') as out:
@@ -240,7 +279,7 @@ def dispatch():
     n = db.execute("DELETE FROM unit WHERE state='running'").rowcount      # a dead dispatcher's units: they finish on
     if n:                                            # their own and count as outside load until then
         print(f'{n} units of an earlier dispatcher left to finish unrecorded', flush=True)
-    live, ema, last_sample, last_busy = {}, 0.0, 0.0, time.time()
+    live, ema, last_sample, last_busy, last_ro = {}, 0.0, 0.0, time.time(), 0.0
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))    # units keep running, as after a crash
     while True:
         now = time.time()
@@ -273,6 +312,11 @@ def dispatch():
             r = _launch(db, p)
             if r:
                 live[r[0].pid] = r       # keep the Popen: a dropped one is reaped by the next Popen call, behind wait4
+        if now - last_ro >= 5.0:                     # readouts of drained campaigns (detached; docstring "Run")
+            last_ro = now
+            for n, in db.execute(f"SELECT name FROM campaign c WHERE {_DUE}").fetchall():
+                if _ro_stale(db, n):
+                    _readout_detached(n)
         if live:
             last_busy = now
         elif now - last_busy > LINGER and not _work_left(db):
@@ -285,7 +329,7 @@ def dispatch():
 
 def _work_left(db):
     return db.execute("SELECT 1 FROM campaign c WHERE status='active' AND (repeat IS NOT NULL OR EXISTS "
-                      "(SELECT 1 FROM unit u WHERE u.campaign=c.name))").fetchone() is not None
+                      "(SELECT 1 FROM unit u WHERE u.campaign=c.name AND state IN ('pending', 'running')))").fetchone() is not None
 
 
 def ensure_dispatcher():
@@ -313,14 +357,63 @@ def _campaign(db, name, prio, cwd, rep=None, budget=None, every=None, group=None
     db.execute("UPDATE campaign SET last_work=? WHERE name=?", (time.time(), name))
 
 
-def add(name, cmds, prio='normal', cwd=None, group=None):
-    """queue units (each a list of arguments) in a campaign -> how many"""
+def _owner(owner=None):
+    """--owner, else $PK_OWNER, else the Claude Code session; '' inside a pool unit (rules, levels: not owned)"""
+    if owner is not None:
+        return owner
+    if os.environ.get('PK_POOL_UNIT'):
+        return ''
+    return os.environ.get('PK_OWNER') or os.environ.get('CLAUDE_CODE_SESSION_ID') or ''
+
+
+def _meta(db, name, then=None, owner=None, track=False):
+    """readout, owner (an explicit one replaces; the default only fills an empty one), tracking (only ever set)"""
+    if then is not None:
+        db.execute('UPDATE campaign SET ro_cmd=? WHERE name=?', (then or None, name))
+    if owner is not None:
+        db.execute('UPDATE campaign SET owner=? WHERE name=?', (owner or None, name))
+    elif _owner():
+        db.execute("UPDATE campaign SET owner=? WHERE name=? AND (owner IS NULL OR owner='')", (_owner(), name))
+    if track:
+        db.execute('UPDATE campaign SET track=1 WHERE name=?', (name,))
+
+
+def add(name, cmds, prio='normal', cwd=None, group=None, once=False, then=None, owner=None, stats=None, track=False):
+    """queue units (each a list of arguments) in a campaign -> how many.  once: skip commands the campaign already
+    has pending, running, held or finished ok (by multiplicity).  Held units of the campaign are queued again.
+    then / owner: see the docstring "Run".  stats: a dict, filled with queued / restored / skipped.  track: record
+    ended units (for a later --once) even without once / then."""
     db = connect(); cwd = os.path.abspath(cwd or os.getcwd())
     db.execute('BEGIN IMMEDIATE')
+    exists = db.execute('SELECT 1 FROM campaign WHERE name=?', (name,)).fetchone()
+    held = db.execute("SELECT COUNT(*) FROM unit WHERE campaign=? AND state='held'", (name,)).fetchone()[0]
+    js = [json.dumps(c) for c in cmds]
+    skipped = 0
+    if once and exists:
+        known = {}
+        for c, in db.execute("SELECT cmd FROM unit WHERE campaign=? UNION ALL SELECT cmd FROM ended WHERE campaign=? AND ok=1",
+                             (name, name)):
+            known[c] = known.get(c, 0) + 1
+        keep = []
+        for c in js:
+            if known.get(c, 0) > 0:
+                known[c] -= 1; skipped += 1
+            else:
+                keep.append(c)
+        js = keep
+    if not js and not held and exists:               # nothing new: leave the campaign's state alone (an empty
+        _meta(db, name, then, owner, once or then is not None or track)     # upsert would make a drained one active)
+        db.execute('COMMIT')
+        if stats is not None:
+            stats.update(queued=0, restored=0, skipped=skipped)
+        return 0
     _campaign(db, name, prio, cwd, group=group)
+    _meta(db, name, then, owner, once or then is not None or track)
+    db.execute("UPDATE unit SET state='pending' WHERE campaign=? AND state='held'", (name,))
+    db.execute('UPDATE campaign SET ro_t=NULL, ro_who=NULL, ro_rc=NULL, ro_end=NULL WHERE name=?', (name,))  # a new drain
     tq = time.time()
     db.executemany("INSERT INTO unit(campaign, cmd, cwd, state, tq) VALUES (?,?,?,'pending',?)",
-                   [(name, json.dumps(c), cwd, tq) for c in cmds])
+                   [(name, c, cwd, tq) for c in js])
     mp = db.execute('SELECT max_pending FROM campaign WHERE name=?', (name,)).fetchone()[0]
     drop = 0
     if mp is not None:                               # cap --pending: keep the newest mp pending units
@@ -334,38 +427,244 @@ def add(name, cmds, prio='normal', cwd=None, group=None):
     if db.execute("SELECT 1 FROM campaign WHERE name=? AND status='paused'", (name,)).fetchone():
         print(f'tasks: campaign {name} is paused by failures; units wait until `tasks.py resume {name}`', file=sys.stderr, flush=True)
     ensure_dispatcher()
-    return len(cmds)
+    if stats is not None:
+        stats.update(queued=len(js), restored=held, skipped=skipped)
+    return len(js)
 
 
-def repeat(name, cmd, budget=None, prio='low', cwd=None, every=None, group=None):
+def repeat(name, cmd, budget=None, prio='low', cwd=None, every=None, group=None, then=None, owner=None):
     db = connect()
+    db.execute('BEGIN IMMEDIATE')
     _campaign(db, name, prio, os.path.abspath(cwd or os.getcwd()), json.dumps(cmd), budget, every, group)
+    _meta(db, name, then, owner)
+    db.execute('UPDATE campaign SET ro_t=NULL, ro_who=NULL, ro_rc=NULL, ro_end=NULL WHERE name=?', (name,))
+    db.execute('COMMIT')
     ensure_dispatcher()
+
+
+# ------------------------------------------------------------------ readout, waiters, status (11-30)
+
+def _proc(pid):
+    """'pid:start ticks' of a live process, or None"""
+    try:
+        return f"{pid}:{open(f'/proc/{pid}/stat').read().rsplit(')', 1)[1].split()[19]}"
+    except (OSError, IndexError):
+        return None
+
+
+def _alive(who):
+    return bool(who) and _proc(int(who.split(':')[0])) == who
+
+
+ME = None
+
+
+def _me():
+    global ME
+    ME = ME or _proc(os.getpid())
+    return ME
+
+
+# done, a readout registered, no units left, not claimed (or claimed by a process that died before it ended)
+_DUE = ("c.status='done' AND c.ro_cmd IS NOT NULL AND NOT EXISTS (SELECT 1 FROM unit u WHERE u.campaign=c.name) "
+        "AND (c.ro_t IS NULL OR c.ro_rc IS NULL)")
+
+
+def _ro_stale(db, name):
+    """is the readout of `name` due now (unclaimed, or its runner is gone)?"""
+    r = db.execute(f'SELECT ro_t, ro_who FROM campaign c WHERE name=? AND {_DUE}', (name,)).fetchone()
+    return bool(r) and (r[0] is None or not _alive(r[1]))
+
+
+def readout_path(name):
+    return os.path.join(DIR, name, 'readout.txt')
+
+
+def readout(name, echo=True):
+    """run the campaign's readout if it is due (claimed atomically: once per drain) -> its exit status, or None if
+    it was not due.  Output to runs/tasks/<campaign>/readout.txt (and to stdout with echo)."""
+    db = connect()
+    db.execute('BEGIN IMMEDIATE')
+    if not _ro_stale(db, name):
+        db.execute('COMMIT'); return None
+    cmd = db.execute('SELECT ro_cmd FROM campaign WHERE name=?', (name,)).fetchone()[0]
+    db.execute('UPDATE campaign SET ro_t=?, ro_who=?, ro_rc=NULL, ro_end=NULL WHERE name=?', (time.time(), _me(), name))
+    db.execute('COMMIT')
+    os.makedirs(os.path.join(DIR, name), exist_ok=True)
+    with open(readout_path(name), 'wb') as out:
+        out.write(f"# readout of {name}, {time.strftime('%Y-%m-%d %H:%M:%S')}: {cmd}\n".encode()); out.flush()
+        p = subprocess.Popen(['bash', '-c', cmd], cwd=os.path.dirname(HERE), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        for line in p.stdout:
+            out.write(line); out.flush()
+            if echo:
+                sys.stdout.buffer.write(line); sys.stdout.flush()
+        rc = p.wait()
+    db.execute('UPDATE campaign SET ro_rc=?, ro_end=? WHERE name=?', (rc, time.time(), name))
+    return rc
+
+
+def _readout_detached(name):
+    out = open(os.devnull, 'w')
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), '_readout', name], cwd=HERE, stdout=out, stderr=out,
+                     stdin=subprocess.DEVNULL, start_new_session=True)
+
+
+def _waiting(db):
+    """campaigns with a live `run` / `wait` on them (stale rows are removed)"""
+    live, dead = set(), set()
+    for who, c in db.execute('SELECT who, campaign FROM waiter').fetchall():
+        (live if _alive(who) else dead).add((who, c))
+    for who, c in dead - live:
+        db.execute('DELETE FROM waiter WHERE who=? AND campaign=?', (who, c))
+    return {c for _, c in live}
+
+
+def info(db, name, waiting=None):
+    """one campaign's state as a dict (None if unknown): status, counts, CPU-h, owner, readout, orphan"""
+    r = db.execute("SELECT status, units, fails, cpu, owner, ro_cmd, ro_t, ro_rc, ro_who, repeat IS NOT NULL, note, "
+                   "(SELECT COUNT(*) FROM unit u WHERE u.campaign=c.name AND state='running'), "
+                   "(SELECT COUNT(*) FROM unit u WHERE u.campaign=c.name AND state='pending'), "
+                   "(SELECT COUNT(*) FROM unit u WHERE u.campaign=c.name AND state='held') FROM campaign c WHERE name=?",
+                   (name,)).fetchone()
+    if r is None:
+        return None
+    st, ok, fail, cpu, owner, then, ro_t, ro_rc, ro_who, rep, note, run, pend, held = r
+    if not then:
+        ro = None
+    elif ro_t is not None and ro_rc is not None:
+        ro = f'ran, rc {ro_rc}'
+    elif ro_t is not None and _alive(ro_who):
+        ro = 'running'
+    elif st == 'done' and not run and not pend and not held:
+        ro = 'due'
+    else:
+        ro = 'after drain'
+    waiting = _waiting(db) if waiting is None else waiting
+    work = st in ('active', 'paused') and (run or pend or rep)       # (a cancelled one's last units just finish)
+    orphan = bool((owner or then) and name not in waiting and (work or ro == 'due'))
+    return dict(name=name, status=st, ok=ok, failed=fail, running=run, pending=pend, held=held, cpu_h=cpu / 3600,
+                owner=owner or '', then=then, readout=ro, readout_path=readout_path(name) if then else None,
+                repeat=bool(rep), note=note, waiter=name in waiting, orphan=orphan)
+
+
+def orphans(db=None):
+    """[info dict] of the orphaned campaigns (a generic hook for status tools; db may be read-only and older)"""
+    db = db or connect()
+    cols = {r[1] for r in db.execute('PRAGMA table_info(campaign)')}
+    if 'ro_cmd' not in cols:
+        return []
+    try:
+        waiting = _waiting(db)
+    except sqlite3.OperationalError:               # read-only connection: stale waiter rows stay
+        waiting = {c for who, c in db.execute('SELECT who, campaign FROM waiter') if _alive(who)}
+    names = [n for n, in db.execute("SELECT name FROM campaign c WHERE (owner IS NOT NULL AND owner!='' OR ro_cmd IS NOT NULL) "
+                                    f"AND (status IN ('active', 'paused') OR ({_DUE}))")]
+    return [d for d in (info(db, n, waiting) for n in names) if d['orphan']]
+
+
+def status_line(d):
+    """the one-line state of a campaign (info dict): the hand-back line"""
+    if d is None:
+        return '?'
+    s = f"{d['name']}: " + ('running' if d['status'] == 'active' and d['running'] else d['status'])
+    s += f" | {d['ok']} ok, {d['failed']} failed, {d['running']} running, " + \
+         ('repeat' if d['repeat'] and d['status'] == 'active' else f"{d['pending']} pending") + \
+         (f", {d['held']} held (tasks.py resume {d['name']})" if d['held'] else '') + f" | {d['cpu_h']:.2f} CPU-h"
+    s += f" | owner {d['owner'][:8] or '-'}"
+    if d['then']:
+        s += f" | readout {d['readout_path']} ({d['readout']})"
+    if d['note']:
+        s += f" | {d['note']}"
+    if d['orphan']:
+        s += ' | ORPHAN (no live waiter)'
+    return s
+
+
+def _ended(db, name):
+    """has the campaign stopped (not active, nothing running)?  -> status or None"""
+    r = db.execute('SELECT status FROM campaign WHERE name=?', (name,)).fetchone()
+    if r is None:
+        sys.exit(f'no campaign {name}')
+    running = db.execute("SELECT COUNT(*) FROM unit WHERE campaign=? AND state='running'", (name,)).fetchone()[0]
+    return r[0] if r[0] != 'active' and not running else None
 
 
 def wait(name, poll=1.0):
     """block until the campaign ends -> its status ('done', 'paused', 'cancelled')"""
     db = connect()
     while True:
-        r = db.execute('SELECT status FROM campaign WHERE name=?', (name,)).fetchone()
-        if r is None:
-            sys.exit(f'no campaign {name}')
-        running = db.execute("SELECT COUNT(*) FROM unit WHERE campaign=? AND state='running'", (name,)).fetchone()[0]
-        if r[0] != 'active' and not running:
-            return r[0]
+        st = _ended(db, name)
+        if st:
+            return st
         time.sleep(poll)
 
 
-def cancel(name, kill=False):
+def wait_many(names, any_=False, timeout=None, echo=True, poll=1.0):
+    """block until every (any_: the first) campaign ends, running each due readout in the foreground and printing each
+    one's status line as it ends -> {name: status} of those that ended (fewer on a timeout)"""
     db = connect()
+    for n in names:
+        _ended(db, n)                                # unknown names fail before anything is registered
+    me = _me()
+    db.executemany('INSERT INTO waiter VALUES (?,?,?)', [(me, n, time.time()) for n in names])
+    left, out, t_end = list(names), {}, None if timeout is None else time.time() + timeout
+    try:
+        while left:
+            for n in list(left):
+                st = _ended(db, n)
+                if not st:
+                    continue
+                if st == 'done':
+                    readout(n, echo)
+                    while (info(db, n) or {}).get('readout') == 'running':      # another process runs it
+                        time.sleep(poll)
+                out[n] = st; left.remove(n)
+                db.execute('DELETE FROM waiter WHERE who=? AND campaign=?', (me, n))
+                print(status_line(info(db, n)), flush=True)
+                if any_:
+                    return out
+            if left and t_end is not None and time.time() >= t_end:
+                break
+            if left:
+                time.sleep(poll)
+    finally:
+        db.execute('DELETE FROM waiter WHERE who=?', (me,))
+    return out
+
+
+def cancel(name, kill=False, drop=False):
+    """stop dispatching a campaign -> pending units held (drop: deleted).  kill: also end its running units"""
+    db = connect()
+    db.execute('BEGIN IMMEDIATE')
     db.execute("UPDATE campaign SET status='cancelled', consec=0 WHERE name=? AND status IN ('active', 'paused')", (name,))
-    db.execute("DELETE FROM unit WHERE campaign=? AND state='pending'", (name,))
+    if drop:
+        n = db.execute("DELETE FROM unit WHERE campaign=? AND state IN ('pending', 'held')", (name,)).rowcount
+    else:
+        n = db.execute("UPDATE unit SET state='held' WHERE campaign=? AND state='pending'", (name,)).rowcount
+    db.execute('COMMIT')
     if kill:
         for pid, in db.execute("SELECT pid FROM unit WHERE campaign=? AND state='running'", (name,)).fetchall():
             try:
                 os.killpg(pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
+    return n
+
+
+def resume(name):
+    """active again; held units queue again -> how many were held (None: nothing to resume)"""
+    db = connect()
+    db.execute('BEGIN IMMEDIATE')
+    r = db.execute("SELECT repeat IS NOT NULL, (SELECT COUNT(*) FROM unit WHERE campaign=name) FROM campaign WHERE name=?",
+                   (name,)).fetchone()
+    if r is None or not (r[0] or r[1]):              # a list campaign with no units would stay active forever
+        db.execute('COMMIT'); return None
+    n = db.execute("UPDATE unit SET state='pending' WHERE campaign=? AND state='held'", (name,)).rowcount
+    db.execute("UPDATE campaign SET status='active', consec=0, next_t=0, note=NULL WHERE name=?", (name,))
+    db.execute('COMMIT')
+    ensure_dispatcher()
+    return n
 
 
 def cap(name, run=False, pending=False):
@@ -385,10 +684,12 @@ def ls(show_done=5):
     rows = db.execute("SELECT name, prio, status, note, units, fails, cpu, wall, max_wall, repeat IS NOT NULL, budget_h, max_run, max_pending, "
                       "(SELECT COUNT(*) FROM unit u WHERE u.campaign=c.name AND state='running'), "
                       "(SELECT ?-MIN(t0) FROM unit u WHERE u.campaign=c.name AND state='running'), "
-                      "(SELECT COUNT(*) FROM unit u WHERE u.campaign=c.name AND state='pending') FROM campaign c "
+                      "(SELECT COUNT(*) FROM unit u WHERE u.campaign=c.name AND state='pending'), "
+                      "(SELECT COUNT(*) FROM unit u WHERE u.campaign=c.name AND state='held'), owner, ro_cmd IS NOT NULL FROM campaign c "
                       "ORDER BY status='done', status!='active', CASE WHEN status='active' THEN prio ELSE 0 END, t0 DESC",
                       (time.time(),)).fetchall()
     names = {v: k for k, v in PRIO.items()}         # (a prio outside PRIO, from a newer tasks.py: shown as its number)
+    orph = {d['name']: d for d in orphans(db)}
     print(f'{"campaign":24s} {"prio":6s} {"status":9s} {"run":>4s} {"wait":>6s} {"units":>7s} {"fail":>5s} {"CPU-h":>8s} '
           f'{"mean s":>7s} {"max s":>6s}')
     ended = 0
@@ -396,12 +697,19 @@ def ls(show_done=5):
         ended += r[2] == 'done'
         if r[2] == 'done' and ended > show_done:
             continue
+        held, owner, ro = r[-3:]; r = r[:-3]
         mr, mp = r[11], r[12]; r = r[:11] + r[13:]          # caps; then the columns as before
         n = r[4] + r[5]
         budget = f' of {r[10]:g}' if r[10] else ''
         if mr is not None or mp is not None:
             budget += '  cap' + (f' run {mr}' if mr is not None else '') + (f' pending {mp}' if mp is not None else '')
         flag = f'  LONG UNIT {r[12]:.0f} s' if (r[12] or 0) > 600 else ''        # a unit running now (max s: all time)
+        flag += f'  held {held}' if held else ''
+        flag += f'  owner {owner[:8]}' if owner else ''
+        if ro:
+            d = orph.get(r[0]) or info(db, r[0], set())
+            flag += f"  readout {d['readout']}"
+        flag += '  ORPHAN' if r[0] in orph else ''
         print(f'{r[0]:24s} {names.get(r[1], str(r[1])):6s} {r[2]:9s} {r[11]:4d} {"repeat" if r[9] else r[13]:>6} {r[4]:7d} {r[5]:5d} '
               f'{r[6] / 3600:8.2f} {r[7] / max(n, 1):7.1f} {r[8]:6.0f}{budget}{flag}{"  " + r[3] if r[3] else ""}')
     run = db.execute("SELECT COUNT(*) FROM unit WHERE state='running'").fetchone()[0]
@@ -498,7 +806,7 @@ class Executor:
             with self.lock:
                 calls = list(self.calls.items())
             if calls:                                # units of this executor still queued or running
-                live = {json.loads(c)[-1] for c, in db.execute('SELECT cmd FROM unit WHERE campaign=? AND cmd LIKE ?',
+                live = {json.loads(c)[-1] for c, in db.execute("SELECT cmd FROM unit WHERE campaign=? AND state!='held' AND cmd LIKE ?",
                                                                (self.campaign, f'%{self.dir}/%'))}
                 paused = db.execute("SELECT note FROM campaign WHERE name=? AND status='paused'", (self.campaign,)).fetchone()
             for p, f in calls:
@@ -531,7 +839,7 @@ class Executor:
                 time.sleep(0.2)
         db = connect()
         db.execute('BEGIN IMMEDIATE')
-        db.execute("DELETE FROM unit WHERE campaign=? AND state='pending' AND cmd LIKE ?", (self.campaign, f'%{self.dir}/%'))
+        db.execute("DELETE FROM unit WHERE campaign=? AND state IN ('pending', 'held') AND cmd LIKE ?", (self.campaign, f'%{self.dir}/%'))
         db.execute("UPDATE campaign SET status='done' WHERE name=? AND status='active' AND repeat IS NULL "
                    "AND NOT EXISTS (SELECT 1 FROM unit WHERE campaign=name)", (self.campaign,))
         db.execute('COMMIT')
@@ -617,14 +925,22 @@ def main():
     cut = raw.index('--') if '--' in raw else len(raw)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest='cmd', required=True)
-    p = sp.add_parser('add'); p.add_argument('name'); p.add_argument('--prio', default='normal', choices=PRIO)
-    p.add_argument('--cwd'); p.add_argument('--file'); p.add_argument('--group')
+    for c in ('add', 'run'):
+        p = sp.add_parser(c); p.add_argument('name'); p.add_argument('--prio', default='normal', choices=PRIO)
+        p.add_argument('--cwd'); p.add_argument('--file'); p.add_argument('--group')
+        p.add_argument('--once', action='store_true', help='skip lines the campaign already has (pending, running, held, ok)')
+        p.add_argument('--then', help='readout command, run once per drain (cwd: the packer directory)')
+        p.add_argument('--owner', help='default $PK_OWNER, else $CLAUDE_CODE_SESSION_ID')
     p = sp.add_parser('repeat'); p.add_argument('name'); p.add_argument('--budget', type=float); p.add_argument('--every', type=float)
     p.add_argument('--prio', default='low', choices=PRIO); p.add_argument('--cwd'); p.add_argument('--group')
+    p.add_argument('--then'); p.add_argument('--owner')
     sp.add_parser('ls')
     p = sp.add_parser('fair'); p.add_argument('--rule', choices=RULES)
-    p = sp.add_parser('wait'); p.add_argument('name')
+    p = sp.add_parser('wait'); p.add_argument('name', nargs='+'); p.add_argument('--any', action='store_true')
+    p.add_argument('--timeout', type=float); p.add_argument('--status', action='store_true')
     p = sp.add_parser('cancel'); p.add_argument('name'); p.add_argument('--kill', action='store_true')
+    p.add_argument('--drop', action='store_true', help='discard pending and held units (default: hold them)')
+    sp.add_parser('_readout').add_argument('name')
     p = sp.add_parser('resume'); p.add_argument('name')
     p = sp.add_parser('limit'); p.add_argument('n', nargs='?', type=int)
     capv = lambda x: None if x == 'none' else int(x)
@@ -634,17 +950,33 @@ def main():
     p = sp.add_parser('_call'); p.add_argument('path')
     a = ap.parse_args(raw[:cut])
     argv = raw[cut + 1:]
-    if a.cmd == 'add':
+    hint = lambda n: print(f'wait: python3 pk/tasks.py wait {n}   (start it as a background command: it returns when the '
+                           f'campaign drains)\nunits keep running if you exit or hand back; hand-back line: '
+                           f'python3 pk/tasks.py wait {n} --status', flush=True)
+    if a.cmd in ('add', 'run'):
         if a.file:
             lines = (sys.stdin if a.file == '-' else open(a.file)).read().splitlines()
             cmds = [shlex.split(l) for l in lines if l.strip()]
         else:
-            cmds = [argv] if argv else sys.exit('usage: tasks.py add CAMPAIGN -- CMD ARGS...')
-        print(f'{a.name}: {add(a.name, cmds, a.prio, a.cwd, a.group)} units queued')
+            cmds = [argv] if argv else sys.exit(f'usage: tasks.py {a.cmd} CAMPAIGN -- CMD ARGS...')
+        st = {}
+        add(a.name, cmds, a.prio, a.cwd, a.group, a.once, a.then, a.owner, st, track=a.cmd == 'run')
+        print(f"{a.name}: {st['queued']} units queued" + (f", {st['skipped']} already known (--once)" if a.once else '') +
+              (f", {st['restored']} held units queued again" if st['restored'] else ''), flush=True)
+        if a.cmd == 'add':
+            hint(a.name)
+        else:
+            if not connect().execute('SELECT 1 FROM campaign WHERE name=?', (a.name,)).fetchone():
+                sys.exit(f'no campaign {a.name}')
+            st = wait_many([a.name], echo=True)[a.name]
+            sys.exit(st != 'done')
     elif a.cmd == 'repeat':
         if not argv or not (a.budget or a.every):
             sys.exit('usage: tasks.py repeat CAMPAIGN --budget CPU_H | --every SECONDS -- CMD ARGS...')
-        repeat(a.name, argv, a.budget, a.prio, a.cwd, a.every, a.group)
+        repeat(a.name, argv, a.budget, a.prio, a.cwd, a.every, a.group, a.then, a.owner)
+        print(f'{a.name}: repeat queued' + (f' (budget {a.budget:g} CPU-h)' if a.budget else f' (every {a.every:g} s)'))
+        if a.budget:
+            hint(a.name)
     elif a.cmd == 'ls':
         ls()
     elif a.cmd == 'fair':
@@ -652,12 +984,35 @@ def main():
             connect().execute("INSERT OR REPLACE INTO ctl VALUES ('fair', ?)", (RULES.index(a.rule),))
         fair()
     elif a.cmd == 'wait':
-        st = wait(a.name); print(f'{a.name}: {st}'); sys.exit(st == 'paused')
+        if a.status:
+            db = connect(); w = _waiting(db)
+            for n in a.name:
+                due = _ro_stale(db, n)
+                if due:
+                    _readout_detached(n)
+                d = info(db, n, w)
+                if d and due:
+                    d.update(readout='starting now', orphan=False)
+                print(status_line(d) if d else f'{n}: no such campaign')
+            sys.exit(0)
+        out = wait_many(a.name, a.any, a.timeout, echo=False)
+        if len(out) < (1 if a.any else len(a.name)):
+            db = connect()
+            for n in a.name:
+                if n not in out:
+                    print(status_line(info(db, n)))
+            print(f'timeout after {a.timeout:g} s', flush=True); sys.exit(2)
+        sys.exit('paused' in out.values())
     elif a.cmd == 'cancel':
-        cancel(a.name, a.kill)
+        n = cancel(a.name, a.kill, a.drop)
+        print(f'{a.name}: cancelled; {n} pending units ' + ('dropped' if a.drop else f'held (restore: tasks.py resume {a.name})') +
+              ('; running units killed' if a.kill else '; running units finish'))
     elif a.cmd == 'resume':
-        db = connect(); db.execute("UPDATE campaign SET status='active', consec=0, next_t=0, note=NULL WHERE name=?", (a.name,))
-        ensure_dispatcher()
+        n = resume(a.name)
+        print(f'{a.name}: nothing to resume (no units, not a repeat)' if n is None else
+              f'{a.name}: active' + (f'; {n} held units queued again' if n else ''))
+    elif a.cmd == '_readout':
+        readout(a.name, echo=False)
     elif a.cmd == '_call':
         sys.exit(_call(a.path))
     elif a.cmd == 'up':                          # after a reboot: resume what is active

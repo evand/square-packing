@@ -30,6 +30,12 @@ Three ways work runs; choose by shape, never by core count:
 | A script keeping state between tries | ordinary process (`jobs.py start` for a log) with `tasks.Executor` | The script sleeps; each call is a unit; its memory is lost if it dies, saved results are not |
 | Long and unsplittable, renders, anything else | `jobs.py start`, or just run it | Counts as outside load; the pool makes room within about 30 s |
 
+A sweep with a readout: `pk/tasks.py run NAME --file LINES --then 'READOUT CMD' --once`, started as a background
+command, queues, waits for the drain and runs the readout once (output in `runs/tasks/NAME/readout.txt`); kill it and
+rerun the same line to re-attach.  Others wait with `pk/tasks.py wait NAME [NAME ...] [--any]` in the background.  Units
+keep running at a hand-back: give the `pk/tasks.py wait NAME --status` line.  `cancel` holds the queue (`resume`
+restores it; `--drop` discards it).
+
 Event-loop campaigns: `pk/tasks.py repeat NAME --budget CPU_H --prio low -- python3 -m pk.events work --campaign NAME --max-units 3`.
 `--campaign` matters: without it a worker claims from every active campaign, and pool priority stops meaning anything.
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""pk/tasks.py with real processes in a temporary pool: priority order, sharing, idle exits, failure pause, budgets."""
+"""pk/tasks.py with real processes in a temporary pool: priority order, sharing, idle exits, failure pause, budgets;
+run / wait / readout / held (11-30)."""
 import json, os, sqlite3, subprocess, sys, tempfile, time
 
 TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tasks.py')
@@ -178,7 +179,7 @@ def main():
         t('add', c, '--prio', prio, '--', *stamp(c))
     t('limit', '1')
     for c in ('lo', 'no', 'hi'):
-        assert t('wait', c).strip().endswith('done'), c
+        assert t('wait', c).split(' |')[0].endswith('done'), c
     got = [o[0] for o in order()]
     assert got == ['hi', 'no', 'lo'], got
 
@@ -208,11 +209,11 @@ def main():
     # a command that cannot start is a failed unit, not a dead dispatcher
     t('add', 'nosuch', '--', '/no/such/binary')
     t('add', 'after', '--', 'true')
-    assert t('wait', 'after').strip().endswith('done')
+    assert t('wait', 'after').split(' |')[0].endswith('done')
 
     # repeat runs until its budget (near zero: the first finished unit ends it)
     t('repeat', 'rep', '--budget', '0.0000001', '--', 'bash', '-c', 'for i in $(seq 200000); do :; done')
-    assert t('wait', 'rep').strip().endswith('done')
+    assert t('wait', 'rep').split(' |')[0].endswith('done')
     assert 'budget spent' in t('ls')
 
     # an idle exit backs off (one unit in about 15 s, not a spin) and costs no failure
@@ -233,7 +234,7 @@ def main():
     # many units ending at once: every slot comes back (a Popen dropped too early reaped children behind wait4)
     t('limit', '16')
     subprocess.run([sys.executable, TOOL, 'add', 'burst', '--file', '-'], env=ENV, input='true\n' * 400, text=True, check=True, capture_output=True)
-    assert t('wait', 'burst').strip().endswith('done')
+    assert t('wait', 'burst').split(' |')[0].endswith('done')
     assert db.execute("SELECT units FROM campaign WHERE name='burst'").fetchone()[0] == 400
 
     # Executor: a function of the calling script, a raised exception, a unit that dies
@@ -294,13 +295,13 @@ def main():
         assert ex.submit(square, 5).result(60) == 25
     t('add', 'crash2', '--', 'false')
     for _ in range(6): t('add', 'crash2', '--', 'false')
-    assert t('wait', 'crash2', check=False).strip().endswith('paused')
+    assert t('wait', 'crash2', check=False).split(' |')[0].endswith('paused')
     t('cancel', 'crash2'); assert db.execute("SELECT status, consec FROM campaign WHERE name='crash2'").fetchone() == ('cancelled', 0)
 
     # drain: limit 0 starts nothing
     t('limit', '0'); t('add', 'held', '--', 'true'); time.sleep(1.5)
     assert ' 1 ' in [l for l in t('ls').splitlines() if l.startswith('held')][0]
-    t('limit', '2'); assert t('wait', 'held').strip().endswith('done')
+    t('limit', '2'); assert t('wait', 'held').split(' |')[0].endswith('done')
 
     # 11-15 prio now: starts with the pool at its limit (over it); ordinary units wait until the load is back under;
     # limit 0 holds it; rows at prio 0-2 keep their order and names
@@ -316,15 +317,15 @@ def main():
     assert running('urgent') == 1 and running('full') == 2, (running('urgent'), running('full'))   # 3 running, limit 2
     assert db.execute("SELECT COUNT(*) FROM unit WHERE campaign='queued' AND state='pending'").fetchone()[0] == 1
     assert [l for l in t('ls').splitlines() if l.startswith('urgent')][0].split()[1] == 'now'
-    assert t('wait', 'urgent').strip().endswith('done')
+    assert t('wait', 'urgent').split(' |')[0].endswith('done')
     time.sleep(0.5)                            # urgent ended, full still runs: 2 = limit, so queued still waits
     assert db.execute("SELECT COUNT(*) FROM unit WHERE campaign='queued' AND state='pending'").fetchone()[0] == 1
-    assert t('wait', 'queued').strip().endswith('done') and t('wait', 'full').strip().endswith('done')
+    assert t('wait', 'queued').split(' |')[0].endswith('done') and t('wait', 'full').split(' |')[0].endswith('done')
     # at most `limit` now units over the limit; the rest wait for those (or for room under the limit)
     for _ in range(5):
         t('add', 'urgent2', '--prio', 'now', '--', 'sleep', '2')
     time.sleep(1); assert running('urgent2') == 2, running('urgent2')
-    assert t('wait', 'urgent2').strip().endswith('done')
+    assert t('wait', 'urgent2').split(' |')[0].endswith('done')
     # a now repeat campaign takes one extra slot, more only within the limit
     t('limit', '1'); t('add', 'full', '--', 'sleep', '4'); time.sleep(0.5)
     t('repeat', 'urgrep', '--budget', '1', '--prio', 'now', '--', 'sleep', '3'); time.sleep(1.5)
@@ -332,7 +333,7 @@ def main():
     t('cancel', 'urgrep', '--kill'); t('wait', 'full')
     t('limit', '0'); t('add', 'urgent3', '--prio', 'now', '--', 'true'); time.sleep(1.5)
     assert running('urgent3') == 0 and ' 1 ' in [l for l in t('ls').splitlines() if l.startswith('urgent3')][0]
-    t('limit', '2'); assert t('wait', 'urgent3').strip().endswith('done')
+    t('limit', '2'); assert t('wait', 'urgent3').split(' |')[0].endswith('done')
     # PK_PRIO=now reaches an Executor's units
     os.environ['PK_PRIO'] = 'now'
     with tasks.Executor('calls_now') as ex:
@@ -356,12 +357,79 @@ def main():
     assert 'cap run 2 pending 4' in [l for l in t('ls').splitlines() if l.startswith('capped')][0]
     t('limit', '4'); time.sleep(1)
     assert running('capped') == 2 and running('other') == 1, (running('capped'), running('other'))   # capped higher prio
-    assert t('wait', 'capped').strip().endswith('done')
+    assert t('wait', 'capped').split(' |')[0].endswith('done')
     assert sorted(int(x) for x in open(ENV["PK_TASKS"] + "/capped.out").read().split()) == [3, 4, 5, 6]
     assert db.execute("SELECT max_run, max_pending FROM campaign WHERE name='capped'").fetchone() == (2, 4)
     assert t('cap', 'capped', '--run', 'none').strip() == 'capped: run unlimited, pending 4'
     t('wait', 'other')
+    handback()
     print('tasks: ok')
+
+
+def handback():
+    """11-30: run --once requeues only what is not known, the readout runs once per drain (also when the waiter died),
+    wait --any / --timeout / --status, cancel holds and resume restores, --drop discards, the orphan flag"""
+    db = sqlite3.connect(ENV['PK_TASKS'] + '/tasks.sqlite')
+    P = ENV['PK_TASKS']
+    t('limit', '4')
+    lines = os.path.join(P, 'lines.txt')
+    with open(lines, 'w') as f:                  # 'a' twice (multiplicity), one failure
+        f.write(f"bash -c 'echo a >> {P}/r.out'\nbash -c 'echo b >> {P}/r.out'\nbash -c 'echo a >> {P}/r.out'\nfalse\n")
+    ro = f"bash -c 'echo X >> {P}/ro.count; echo readout-ran'"
+    out = t('run', 'r', '--file', lines, '--then', ro, '--once', '--owner', 'me', check=False)
+    assert 'readout-ran' in out and out.strip().splitlines()[-1].startswith('r: done | 3 ok, 1 failed'), out
+    assert open(os.path.join(P, 'r', 'readout.txt')).read().splitlines()[1:] == ['readout-ran']
+    out = t('run', 'r', '--file', lines, '--then', ro, '--once', check=False)          # requeue = the same line
+    assert '1 units queued, 3 already known' in out, out
+    assert sorted(open(P + '/r.out').read().split()) == ['a', 'a', 'b'] and len(open(P + '/ro.count').read().split()) == 2
+    t('wait', 'r'); t('wait', 'r', '--status')   # drained, readout ran: nothing runs again
+    assert len(open(P + '/ro.count').read().split()) == 2
+    assert db.execute("SELECT owner FROM campaign WHERE name='r'").fetchone()[0] == 'me'
+
+    # the blocking process dies: the next wait runs the readout; --status starts it detached
+    p = subprocess.Popen([sys.executable, TOOL, 'run', 'k', '--then', ro, '--', 'sleep', '2'], env=ENV,
+                         stdout=subprocess.DEVNULL)
+    time.sleep(0.7); p.kill(); p.wait()
+    assert 'ORPHAN' in [l for l in t('ls').splitlines() if l.startswith('k ')][0]
+    assert 'readout' in t('wait', 'k').split(' | ')[-1] and len(open(P + '/ro.count').read().split()) == 3
+    t('add', 's', '--then', ro, '--', 'true')
+    while db.execute("SELECT status FROM campaign WHERE name='s'").fetchone()[0] != 'done':
+        time.sleep(0.2)
+    assert '(starting now)' in t('wait', 's', '--status')
+    for _ in range(50):
+        if '(ran, rc 0)' in t('wait', 's', '--status'):
+            break
+        time.sleep(0.2)
+    else:
+        raise AssertionError(t('wait', 's', '--status'))
+    assert len(open(P + '/ro.count').read().split()) == 4
+
+    # wait --any: returns with the first; --timeout: exit 2
+    t('add', 'slow', '--', 'sleep', '4'); t('add', 'fast', '--', 'sleep', '1')
+    t0 = time.time(); out = t('wait', 'slow', 'fast', '--any')
+    assert out.startswith('fast: done') and time.time() - t0 < 3.5, out
+    r = subprocess.run([sys.executable, TOOL, 'wait', 'slow', '--timeout', '0.5'], env=ENV, capture_output=True, text=True)
+    assert r.returncode == 2 and 'timeout' in r.stdout, r.stdout
+    t('wait', 'slow')
+
+    # cancel holds (not dispatched, not lost), resume restores; --drop discards; a held Executor-free campaign
+    t('limit', '0')
+    for _ in range(3):
+        t('add', 'h', '--', 'true')
+    assert 'held' in t('cancel', 'h')
+    assert db.execute("SELECT COUNT(*) FROM unit WHERE campaign='h' AND state='held'").fetchone()[0] == 3
+    t('limit', '4'); time.sleep(1.5)
+    assert db.execute("SELECT COUNT(*) FROM unit WHERE campaign='h'").fetchone()[0] == 3     # nothing ran
+    assert t('wait', 'h').startswith('h: cancelled | 0 ok, 0 failed, 0 running, 0 pending, 3 held')
+    assert '3 held units queued again' in t('resume', 'h')
+    assert t('wait', 'h').startswith('h: done | 3 ok')
+    t('limit', '0'); t('add', 'h', '--', 'true'); t('cancel', 'h')
+    assert '1 held units queued again' in t('add', 'h', '--', 'true')                    # add restores held units
+    assert db.execute("SELECT COUNT(*) FROM unit WHERE campaign='h' AND state='pending'").fetchone()[0] == 2
+    assert 'dropped' in t('cancel', 'h', '--drop')
+    assert db.execute("SELECT COUNT(*) FROM unit WHERE campaign='h'").fetchone()[0] == 0
+    t('limit', '4')
+    print('tasks handback: ok')
 
 
 if __name__ == '__main__':
