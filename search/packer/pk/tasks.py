@@ -64,7 +64,9 @@ EX_IDLE = 75             # EX_TEMPFAIL: "nothing to do right now"
 BACKOFF = 15.0           # s a campaign waits after an idle exit
 IDLE_END = 600.0         # s of only idle exits that end a repeat campaign
 FAIL_STOP = 5
-NOISE = 2                # runnable threads above the units even with no outside work (units' helpers, desktop, monitoring)
+NOISE = 0.5              # runnable threads above the units with no outside work (desktop); 0.5 (was 2, 11-30): total load settles
+                         # near the 16-core target when in-session work runs beside the pool (measured 11-30: 16 units = 15.67
+                         # runnable threads, outside work added about 2.9).  round(ema - 0.5) ignores under one outside thread
 LINGER = 60.0            # s the dispatcher stays after the last unit
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS campaign(name TEXT PRIMARY KEY, prio INT, repeat TEXT, cwd TEXT, budget_h REAL, status TEXT,
