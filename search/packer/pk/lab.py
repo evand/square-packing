@@ -2,7 +2,7 @@
 
   pk.py try ARM [ARM ...] (--ns 791,853 [--best K] [--window W] | --ids 1,2 | --where SQL) --tries T
             [--control ARM | --no-control] [--prio high] [--name NAME] [--seeds S] [--hold] [--admit better|window]
-            [--requires F,F] [--asof ISO]
+            [--requires F,F] [--asof ISO] [--replay] [--dry-run]
   pk.py try --report NAME
   pk.py stages [KIND] [--status lab] [--md]
 
@@ -27,6 +27,10 @@ arm (for an underfill arm, the same chain with dn=0 isolates the n change).  Out
 within --window of the store best at their n (as the event loop does across n).  A control that is deterministic
 (stages.deterministic) runs once per parent and pairs with every rep.  --requires keeps parents whose cached features
 (pk/features.py) meet every requirement.
+Replay guard (12-02): a planned unit whose (parent, chain, seed, dn) the move log already has would repeat a logged
+draw exactly (the store dedupes its output), so the try is refused before any unit runs and names the earlier run;
+--replay runs such units on purpose (a deterministic control run once per parent is exempt).  --dry-run checks and
+prints the plan without submitting.
 """
 from __future__ import annotations
 import json, math, os, random, re, sqlite3, sys, time
@@ -125,13 +129,49 @@ def apply(name, arm, chain, pid, rep, seed, fq_timeout=300.0, tags=(), lim=None,
         st.close()
 
 
+# ------------------------------------------------------------------ replay guard (12-02)
+
+def replays(units, ctl_once=False, path=None):
+    """planned units [(arm, dn, chain, pid, rep, seed)] whose (parent, chain, seed, dn) the move log already has ->
+    [(unit, earlier run)].  The same parent, chain and seed give the same draw (and the store dedupes the output), so
+    such a unit adds CPU and no information.  A deterministic control run once per parent (ctl_once) is exempt: its
+    seed is not used.  One indexed read per (parent, chain) (expansion_move)."""
+    db = ro(path)
+    try:
+        seen = {}
+        for arm, dn, c, pid, j, sd in units:
+            if arm == 'ctl' and ctl_once or (pid, c) in seen:
+                continue
+            m = {}
+            for params, run in db.execute('SELECT params, run FROM expansion WHERE packing=? AND mechanism=?', (pid, c)):
+                try:
+                    P = json.loads(params or '{}')
+                except ValueError:
+                    continue
+                if P.get('seed') is not None:
+                    m.setdefault((int(P['seed']), int(P.get('dn', 0))), run)
+            seen[(pid, c)] = m
+        return [(u, seen[(u[3], u[2])][(u[5], u[1])]) for u in units
+                if not (u[0] == 'ctl' and ctl_once) and (u[5], u[1]) in seen.get((u[3], u[2]), {})]
+    finally:
+        db.close()
+
+
+def replay_message(name, R, total):
+    eg = '; '.join(f'parent {u[3]} arm {u[0]} rep {u[4]} seed {u[5]} (as in {run})' for u, run in R[:5])
+    return (f'try {name}: {len(R)} of {total} planned units replay draws already in the move log (same parent, chain, '
+            f'seed): {eg}{f" (+{len(R) - 5} more)" if len(R) > 5 else ""}.  Use another seed base, or --replay to run them again on purpose.')
+
+
 # ------------------------------------------------------------------ the driver
 
 def run(chains, pids, tries, control=CONTROL, name=None, prio='high', seeds=0, hold=False, fq_timeout=300.0,
-        every=30.0, out=sys.stdout, admit='better', window=2e-3, asof=None, requires=()):
+        every=30.0, out=sys.stdout, admit='better', window=2e-3, asof=None, requires=(), replay=False, dry=False):
     """submit every (parent, rep, arm) application as a pool unit and wait, printing the report every `every` s.
     admit 'window': outputs within window * sqrt(n) of the store best at n are stored too (score-neutral steps).
-    Arms: see the module doc (dn, @NAME); asof: reference bests from rows added before this ISO time"""
+    Arms: see the module doc (dn, @NAME); asof: reference bests from rows added before this ISO time.
+    replay: allow units whose (parent, chain, seed, dn) the move log already has (else refused, see replays());
+    dry: check and print the plan, submit nothing"""
     from . import stages as S, tasks
     name = name or time.strftime('t%m%d-%H%M%S')
     arms = ([('ctl', control)] if control else []) + [(f'a{i + 1}', c) for i, c in enumerate(chains)]
@@ -168,6 +208,14 @@ def run(chains, pids, tries, control=CONTROL, name=None, prio='high', seeds=0, h
     for pid, j, sd in plan:
         blk = [(arm, dn, c, pid, j, sd) for arm, dn, c in arms if not (arm == 'ctl' and ctl_once and j > 0)]
         rng.shuffle(blk); units += blk                           # (a deterministic control: once per parent)
+    if not replay:                                               # 12-02: no silent copies of logged draws
+        R = replays(units, ctl_once)
+        if R:
+            raise SystemExit(replay_message(name, R, len(units)))
+    if dry:
+        print(f'try {name}: dry run, {len(units)} units, seed base {seeds}; first seeds '
+              + ', '.join(str(sd) for _, _, sd in plan[:3]), file=out, flush=True)
+        return name
     os.makedirs(os.path.join(HERE, 'runs', 'try'), exist_ok=True)
     json.dump(dict(name=name, arms={a: c for a, _, c in arms}, dn={a: dn for a, dn, _ in arms}, parents=pids,
                    tries=tries, seeds=seeds, hold=hold, prio=prio, admit=admit, lim=lim, asof=asof,

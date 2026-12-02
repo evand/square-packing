@@ -66,6 +66,26 @@ def main():
     FT.FEATURES.clear()
     FT.feature('nsq')(lambda s, sq: len(sq)); FT.feature('big')(lambda s, sq: len(sq) > 100)
     assert FT.filter_ids([pid], ['nsq>=50', '!big', 'nsq=50']) == [pid] and FT.filter_ids([pid], ['big']) == []
+    # 12-02: the replay guard: a planned (parent, chain, seed, dn) already in the move log is refused
+    U = [('a1', 0, 'x | relax.round.15c.p5', pid, 0, 123), ('a1', 0, 'x | relax.round.15c.p5', pid, 1, 124),
+         ('a2', -1, 'shrink.drop | relax.round.15c.p5', pid, 0, 123), ('a2', 0, 'shrink.drop | relax.round.15c.p5', pid, 0, 123),
+         ('ctl', 0, 'relax.round.15c.p5', pid, 0, 123)]
+    R = lab.replays(U)
+    assert [(u[0], u[1], u[5]) for u, _ in R] == [('a1', 0, 123), ('a2', -1, 123), ('ctl', 0, 123)] and R[0][1] == 'try:t1', R
+    assert [u[0] for u, _ in lab.replays(U, ctl_once=True)] == ['a1', 'a2']      # a once-run deterministic control: exempt
+    import random as _r
+    sd = _r.Random(f'0:{pid}:0').randrange(1 << 30)                       # what `try --seeds 0` would draw for rep 0
+    st = Store(); st.record(pid, 'perturb.kick | relax.round.15c.p5', dict(arm='a1', rep=0, seed=sd), None, 1.0, run='try:t0'); st.close()
+    import io
+    try:
+        lab.run(['perturb.kick | relax.round.15c.p5'], [pid], 2, control=None, name='t2', seeds=0, dry=True, out=io.StringIO())
+        raise AssertionError('replay not refused')
+    except SystemExit as e:
+        assert '1 of 2 planned units replay' in str(e) and 'try:t0' in str(e), e
+    o = io.StringIO()
+    assert lab.run(['perturb.kick | relax.round.15c.p5'], [pid], 2, control=None, name='t2', seeds=0, dry=True, replay=True, out=o) == 't2'
+    assert 'dry run, 2 units' in o.getvalue(), o.getvalue()
+    lab.run(['perturb.kick | relax.round.15c.p5'], [pid], 2, control=None, name='t2', seeds=1, dry=True, out=io.StringIO())
     print('lab ok')
 
 
