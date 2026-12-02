@@ -126,6 +126,11 @@ A new move is a lab stage plus `pk.py try`:
    (`run = try:NAME`), children in the store with parent links; `pk.py try --report NAME` gives the paired reading.
    `--admit window` keeps score-neutral outputs too (within the window of the best at n), for moves that pay off later.
    `--hold` keeps follow-ups (`pk/react.py`) off this experiment's outputs.
+   Seeds (12-02): the arms of one try share its seeds; the seed base is fresh by default (`pk/seeds.py`), printed on
+   the first line and kept in `runs/try/NAME.json`, so two invocations are independent draws.  To pair with an earlier
+   try name its seeds: `--seeds B` or `--seeds-from NAME`.  A unit whose (parent, chain, seed) the move log already
+   has is refused before anything runs (`--replay` to run it on purpose); `--dry-run` shows the plan.  Every entry
+   point that draws at random should follow `pk/seeds.py`: default fresh, the seed used recorded with the output.
    An n-changing arm is `'dn=D: CHAIN'` (parent at n0, ctx n = n0 + D); `@NAME` is a named move (a plugin's `MOVES`).
    Each row is scored against the store best at its target n when the plan is made (`--asof ISO`: among rows added
    before then, to replay a past win); wins need `s < ref * (1 - events.WIN_RTOL)`.  The paired diff is in score units

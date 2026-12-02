@@ -86,6 +86,26 @@ def main():
     assert lab.run(['perturb.kick | relax.round.15c.p5'], [pid], 2, control=None, name='t2', seeds=0, dry=True, replay=True, out=o) == 't2'
     assert 'dry run, 2 units' in o.getvalue(), o.getvalue()
     lab.run(['perturb.kick | relax.round.15c.p5'], [pid], 2, control=None, name='t2', seeds=1, dry=True, out=io.StringIO())
+    # 12-02: the seed base is fresh by default (two invocations differ), --seeds-from reuses an earlier plan's base
+    from pk import seeds as SD
+    assert 1 <= SD.fresh() <= SD.MAX and SD.resolve(7) == (7, False) and SD.resolve(None)[1]
+    assert SD.derive(5, 'a', 1) == SD.derive(5, 'a', 1) != SD.derive(5, 'a', 2)
+    def base(**kw):
+        o = io.StringIO(); lab.run(['perturb.kick | relax.round.15c.p5'], [pid], 2, control=None, name='t3', dry=True, out=o, **kw)
+        return o.getvalue().split('seed base ')[1].split()[0], o.getvalue()
+    (b1, o1), (b2, _) = base(), base()
+    assert b1 != b2 and '(fresh)' in o1, (o1, b2)
+    plan_of = lab.plan_of
+    lab.plan_of = lambda nm: {'t-old': {'tries': 2}, 't-new': {'seeds': int(b1)}}.get(nm, {})   # no runs/try writes
+    try:
+        b3, o3 = base(seeds_from='t-new'); b4, _ = base(seeds_from='t-old', replay=True)
+        assert b3 == b1 and '(from t-new)' in o3 and b4 == '0', (o3, b4)    # a plan from before 12-02: base 0
+        try:
+            base(seeds_from='t-new', seeds=3); raise AssertionError('--seeds with --seeds-from accepted')
+        except SystemExit:
+            pass
+    finally:
+        lab.plan_of = plan_of
     print('lab ok')
 
 

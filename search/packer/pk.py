@@ -161,7 +161,8 @@ def main():
     p.add_argument('--tries', type=int, default=4, help='paired applications per parent and arm')
     p.add_argument('--control', help='control chain (default: relax.round.15c.p5)'); p.add_argument('--no-control', action='store_true')
     p.add_argument('--prio', default='high', choices=['high', 'normal', 'low']); p.add_argument('--name')
-    p.add_argument('--seeds', type=int, default=0, help='seed base (same base = same seeds)')
+    p.add_argument('--seeds', type=int, help='seed base (same base = same seeds; default: fresh, printed and kept in the plan)')
+    p.add_argument('--seeds-from', metavar='NAME', help="reuse an earlier try's seed base (pair with its control)")
     p.add_argument('--replay', action='store_true',
                    help='run units whose (parent, chain, seed) the move log already has (refused otherwise)')
     p.add_argument('--dry-run', action='store_true', help='check and print the plan (seed base, first seeds); submit nothing')
@@ -220,7 +221,7 @@ def main():
         if not pids:
             sys.exit('no parents')
         lab.run(a.chains, pids, a.tries, control=None if a.no_control else (a.control or lab.CONTROL), name=a.name,
-                prio=a.prio, seeds=a.seeds, hold=a.hold, fq_timeout=a.fq_timeout, admit=a.admit, window=a.window,
+                prio=a.prio, seeds=a.seeds, seeds_from=a.seeds_from, hold=a.hold, fq_timeout=a.fq_timeout, admit=a.admit, window=a.window,
                 asof=a.asof, requires=[x for x in (a.requires or '').split(',') if x.strip()], replay=a.replay,
                 dry=a.dry_run)
         return

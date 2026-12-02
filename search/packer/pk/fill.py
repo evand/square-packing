@@ -593,8 +593,12 @@ def fill(S, sq, rng=None, placer='bestofK', m=None, region=None, relax_with=None
     """Add squares to (S, sq).  m: count to add, or None = until full (placers that support it).  region: optional
     rectangles (x0, y0, x1, y1) to bias placement toward.  relax_with: a schedule name (pk/schedules.py) or None.
     Unspecified placer parameters are drawn from its space.  -> (X, info); X is the relaxed packing if relaxed and
-    feasible, else the raw placement (info['s'] None tells which)."""
-    rng = rng or random.Random()
+    feasible, else the raw placement (info['s'] None tells which).  rng None: a fresh seed (pk/seeds.py), kept as
+    info['seed'] so the call can be replayed with random.Random(info['seed'])"""
+    seed = None
+    if rng is None:
+        from .seeds import fresh
+        seed = fresh(); rng = random.Random(seed)
     f = PLACERS[placer]
     P = {k: (fixed[k] if k in fixed else _draw(v, rng)) for k, v in f.space.items()}
     unknown = set(fixed) - set(f.space)
@@ -605,6 +609,8 @@ def fill(S, sq, rng=None, placer='bestofK', m=None, region=None, relax_with=None
     info = dict(placer=placer, params={k: v for k, v in P.items() if isinstance(v, (int, float, str))},
                 m=m, added=int(len(X) - n0), count=int(len(X)), pen=round(packing_pen(S, X), 6), relax=relax_with, s=None,
                 **extra)
+    if seed is not None:
+        info['seed'] = seed
     if relax_with:
         r = relax(S, X, relax_with, tmp=tmp)
         if r is not None:

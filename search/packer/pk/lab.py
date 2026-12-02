@@ -1,7 +1,7 @@
 """Interactive experiments as logged moves (11-02): `pk.py try` and `pk.py stages`.
 
   pk.py try ARM [ARM ...] (--ns 791,853 [--best K] [--window W] | --ids 1,2 | --where SQL) --tries T
-            [--control ARM | --no-control] [--prio high] [--name NAME] [--seeds S] [--hold] [--admit better|window]
+            [--control ARM | --no-control] [--prio high] [--name NAME] [--seeds S | --seeds-from NAME] [--hold] [--admit better|window]
             [--requires F,F] [--asof ISO] [--replay] [--dry-run]
   pk.py try --report NAME
   pk.py stages [KIND] [--status lab] [--md]
@@ -27,6 +27,11 @@ arm (for an underfill arm, the same chain with dn=0 isolates the n change).  Out
 within --window of the store best at their n (as the event loop does across n).  A control that is deterministic
 (stages.deterministic) runs once per parent and pairs with every rep.  --requires keeps parents whose cached features
 (pk/features.py) meet every requirement.
+Seeds (12-02): every unit's seed is Random(f'{base}:{parent}:{rep}').randrange(2^30), shared by all arms of the
+try (the pairing).  The base is fresh by default (pk/seeds.py, OS entropy), so two invocations draw independently;
+--seeds B names it, --seeds-from NAME takes the base of an earlier try (pairing an arm with an earlier control).  The
+base is printed on the first output line and kept in runs/try/NAME.json (`seeds`; a plan from before 12-02 without one
+means 0, the old default).  Each unit is a function call with its seed as an argument, so nothing redraws it.
 Replay guard (12-02): a planned unit whose (parent, chain, seed, dn) the move log already has would repeat a logged
 draw exactly (the store dedupes its output), so the try is refused before any unit runs and names the earlier run;
 --replay runs such units on purpose (a deterministic control run once per parent is exempt).  --dry-run checks and
@@ -165,13 +170,14 @@ def replay_message(name, R, total):
 
 # ------------------------------------------------------------------ the driver
 
-def run(chains, pids, tries, control=CONTROL, name=None, prio='high', seeds=0, hold=False, fq_timeout=300.0,
-        every=30.0, out=sys.stdout, admit='better', window=2e-3, asof=None, requires=(), replay=False, dry=False):
+def run(chains, pids, tries, control=CONTROL, name=None, prio='high', seeds=None, hold=False, fq_timeout=300.0,
+        every=30.0, out=sys.stdout, admit='better', window=2e-3, asof=None, requires=(), replay=False, dry=False, seeds_from=None):
     """submit every (parent, rep, arm) application as a pool unit and wait, printing the report every `every` s.
     admit 'window': outputs within window * sqrt(n) of the store best at n are stored too (score-neutral steps).
     Arms: see the module doc (dn, @NAME); asof: reference bests from rows added before this ISO time.
     replay: allow units whose (parent, chain, seed, dn) the move log already has (else refused, see replays());
-    dry: check and print the plan, submit nothing"""
+    dry: check and print the plan, submit nothing.  seeds: the seed base, None = fresh (pk/seeds.py); seeds_from: the
+    name of an earlier try whose base to reuse"""
     from . import stages as S, tasks
     name = name or time.strftime('t%m%d-%H%M%S')
     arms = ([('ctl', control)] if control else []) + [(f'a{i + 1}', c) for i, c in enumerate(chains)]
@@ -201,6 +207,16 @@ def run(chains, pids, tries, control=CONTROL, name=None, prio='high', seeds=0, h
     finally:
         db.close()
     ctl_once = bool(control) and S.deterministic(arms[0][2])
+    if seeds_from is not None:
+        if seeds is not None:
+            raise SystemExit('try: --seeds and --seeds-from exclude each other')
+        P0 = plan_of(seeds_from)
+        if not P0:
+            raise SystemExit(f'try: --seeds-from {seeds_from}: no plan runs/try/{seeds_from}.json')
+        seeds, how = int(P0.get('seeds', 0) or 0), f'from {seeds_from}'
+    else:
+        from . import seeds as SD
+        seeds, drawn = SD.resolve(seeds); how = 'fresh' if drawn else 'given'
     rng = random.Random(f'{name}:{seeds}')
     plan = [(pid, j, random.Random(f'{seeds}:{pid}:{j}').randrange(1 << 30)) for pid in pids for j in range(tries)]
     rng.shuffle(plan)                                            # (parent, rep) blocks in random order, arms shuffled
@@ -213,18 +229,18 @@ def run(chains, pids, tries, control=CONTROL, name=None, prio='high', seeds=0, h
         if R:
             raise SystemExit(replay_message(name, R, len(units)))
     if dry:
-        print(f'try {name}: dry run, {len(units)} units, seed base {seeds}; first seeds '
+        print(f'try {name}: dry run, {len(units)} units, seed base {seeds} ({how}); first seeds '
               + ', '.join(str(sd) for _, _, sd in plan[:3]), file=out, flush=True)
         return name
     os.makedirs(os.path.join(HERE, 'runs', 'try'), exist_ok=True)
     json.dump(dict(name=name, arms={a: c for a, _, c in arms}, dn={a: dn for a, dn, _ in arms}, parents=pids,
-                   tries=tries, seeds=seeds, hold=hold, prio=prio, admit=admit, lim=lim, asof=asof,
+                   tries=tries, seeds=seeds, seeds_how=how, hold=hold, prio=prio, admit=admit, lim=lim, asof=asof,
                    ref={str(n): v for n, v in ref.items()}, ctl_once=ctl_once, requires=list(requires),
                    store=store_path(), argv=sys.argv, t=time.time()),
               open(os.path.join(HERE, 'runs', 'try', f'{name}.json'), 'w'), indent=1)
     tags = (f'try:{name}',) + (('react:hold',) if hold else ())
     print(f'try {name}: {len(arms)} arms x {len(pids)} parents x {tries} tries = {len(units)} units '
-          f'(pool campaign try-{name}, prio {prio}, store {store_path()})', file=out, flush=True)
+          f'(pool campaign try-{name}, prio {prio}, store {store_path()}); seed base {seeds} ({how})', file=out, flush=True)
     t0, last, done, errs = time.time(), time.time(), 0, []
     with tasks.Executor(f'try-{name}', prio=prio, timeout=fq_timeout + 300) as ex:
         fs = [ex.submit(apply, name, arm, c, pid, j, sd, fq_timeout, tags, lim.get(f'{arm}:{pid}'), dn)
@@ -301,6 +317,7 @@ def report(name, path=None):
     ctl1 = {r['pid']: u(r) for r in R if r['arm'] == 'ctl'} if P.get('ctl_once') else {}
     tie = 2 * WIN_RTOL
     out = [f'# try {name}: {len(R)} applications, {sum(r["cpu"] for r in R) / 3600:.2f} CPU-h'
+           + (f'; seed base {P.get("seeds") or 0}' if P else '')        # a plan from before 12-02: base 0
            + (f'; references as of {P["asof"]}' if P.get('asof') else '') + (' (control once per parent)' if ctl1 else ''),
            '', '| arm | n | ref | tries | failed | below parent | wins | best - ref | gain / CPU-h | pairs | '
            '+ / - / = vs ctl | median paired diff (score) | median output gap (score) |',
