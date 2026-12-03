@@ -102,6 +102,297 @@ fn anchor_pos(x: &mut [f64], s: f64) {
 /// (ax, ay) per square, or empty
 fn anchor_flags() -> Vec<(f64, f64)> { ANCHOR.read().unwrap().iter().map(|q| (q.0, q.1)).collect() }
 
+// --groups SPEC: reduced-DOF groups of squares ("mode:indices;mode:indices" or "@filepath").
+// Modes:
+//   rigid    -> 3 DOFs (tx, ty, dth) around centroid (rotation scaled by r_eff = max_r.max(1.0))
+//   trans    -> 2 DOFs (tx, ty), angle fixed
+//   slidex   -> 1 DOF (tx), y and angle fixed (slidex_y: y follows s - s0)
+//   slidey   -> 1 DOF (ty), x and angle fixed (slidey_x: x follows s - s0)
+//   fixed    -> 0 DOFs (fixed_x / fixed_y / fixed_xy follow s - s0 on right / top / both walls)
+// Intra-group pairs are omitted from rebuild(); L-BFGS and SLP optimize only the reduced DOF vector u.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum GMode { Rigid, Trans, SlideX, SlideY, Fixed }
+
+#[derive(Clone)]
+struct Group {
+    members: Vec<usize>,
+    mode: GMode,
+    ax: f64,
+    ay: f64,
+    cx: f64,
+    cy: f64,
+    s0: f64,
+    loc: Vec<(f64, f64, f64)>, // (dx0, dy0, th0) relative to (cx, cy)
+    r_eff: f64,
+    dof_off: usize,
+    ndof: usize,
+}
+
+#[derive(Clone)]
+struct Groups {
+    n: usize,
+    groups: Vec<Group>,
+    gid: Vec<Option<usize>>,
+    free: Vec<usize>,
+    free_off: Vec<usize>,
+    ndof_geom: usize,
+}
+
+static GROUPS: RwLock<Option<Groups>> = RwLock::new(None);
+
+fn groups_on() -> bool { GROUPS.read().unwrap().is_some() }
+
+fn groups_clone() -> Option<Groups> { GROUPS.read().unwrap().clone() }
+
+fn parse_group_mode(tok: &str) -> (GMode, f64, f64) {
+    match tok {
+        "rigid" => (GMode::Rigid, 0.0, 0.0),
+        "trans" => (GMode::Trans, 0.0, 0.0),
+        "slidex" => (GMode::SlideX, 0.0, 0.0),
+        "slidey" => (GMode::SlideY, 0.0, 0.0),
+        "slidex_y" => (GMode::SlideX, 0.0, 1.0),
+        "slidey_x" => (GMode::SlideY, 1.0, 0.0),
+        "fixed" => (GMode::Fixed, 0.0, 0.0),
+        "fixed_x" => (GMode::Fixed, 1.0, 0.0),
+        "fixed_y" => (GMode::Fixed, 0.0, 1.0),
+        "fixed_xy" => (GMode::Fixed, 1.0, 1.0),
+        _ => panic!("--groups: unknown mode {tok:?}"),
+    }
+}
+
+fn set_groups(spec: Option<String>, n: usize, s0: f64, x: &[f64]) {
+    let Some(sp) = spec else { *GROUPS.write().unwrap() = None; return; };
+    let raw = if let Some(path) = sp.strip_prefix('@') {
+        fs::read_to_string(path).unwrap_or_else(|e| panic!("--groups read {path}: {e}"))
+    } else { sp };
+    let mut gid: Vec<Option<usize>> = vec![None; n];
+    let mut groups: Vec<Group> = Vec::new();
+    for entry in raw.split(|c| c == ';' || c == '\n').map(|q| q.trim()).filter(|q| !q.is_empty() && !q.starts_with('#')) {
+        let (mstr, istr) = entry.split_once(':').unwrap_or_else(|| panic!("--groups: expected mode:indices, got {entry:?}"));
+        let (mode, ax, ay) = parse_group_mode(mstr.trim());
+        let mask = parse_idx(istr.trim(), n, "--groups");
+        let members: Vec<usize> = (0..n).filter(|&i| mask[i]).collect();
+        if members.is_empty() { continue; }
+        let gidx = groups.len();
+        for &i in &members {
+            assert!(gid[i].is_none(), "--groups: square {i} in multiple groups");
+            gid[i] = Some(gidx);
+        }
+        let ndof = match mode { GMode::Rigid => 3, GMode::Trans => 2, GMode::SlideX | GMode::SlideY => 1, GMode::Fixed => 0 };
+        groups.push(Group { members, mode, ax, ay, cx: 0.0, cy: 0.0, s0, loc: Vec::new(), r_eff: 1.0, dof_off: 0, ndof });
+    }
+    if groups.is_empty() { *GROUPS.write().unwrap() = None; return; }
+    let mut free = Vec::new();
+    let mut free_off = vec![usize::MAX; n];
+    let mut off = 0usize;
+    for i in 0..n {
+        if gid[i].is_none() {
+            free.push(i);
+            free_off[i] = off;
+            off += 3;
+        }
+    }
+    for g in groups.iter_mut() {
+        g.dof_off = off;
+        off += g.ndof;
+    }
+    let mut gr = Groups { n, groups, gid, free, free_off, ndof_geom: off };
+    gr.rebase(x, s0);
+    *GROUPS.write().unwrap() = Some(gr);
+}
+
+impl Groups {
+    fn rebase(&mut self, x: &[f64], s: f64) {
+        for g in self.groups.iter_mut() {
+            let m = g.members.len() as f64;
+            let mut cx = 0.0; let mut cy = 0.0;
+            for &i in &g.members { cx += x[3 * i]; cy += x[3 * i + 1]; }
+            cx /= m; cy /= m;
+            g.cx = cx; g.cy = cy; g.s0 = s;
+            g.loc.clear(); g.loc.reserve(g.members.len());
+            let mut rmax: f64 = 0.0;
+            for &i in &g.members {
+                let (dx, dy) = (x[3 * i] - cx, x[3 * i + 1] - cy);
+                rmax = rmax.max(dx.hypot(dy));
+                g.loc.push((dx, dy, x[3 * i + 2]));
+            }
+            g.r_eff = rmax.max(1.0);
+        }
+    }
+
+    #[inline]
+    fn skip_pair(&self, i: usize, j: usize) -> bool {
+        match (self.gid[i], self.gid[j]) {
+            (Some(a), Some(b)) if a == b => true,
+            (Some(a), Some(b)) => {
+                let (ga, gb) = (&self.groups[a], &self.groups[b]);
+                ga.mode == GMode::Fixed && gb.mode == GMode::Fixed && ga.ax == gb.ax && ga.ay == gb.ay
+            }
+            _ => false,
+        }
+    }
+
+    /// Scale free squares and rigidly shift mobile group centroids when changing box size s_old -> s_new.
+    fn scale_box(&mut self, x: &mut [f64], s_old: f64, s_new: f64, clamp_free: bool) {
+        let f = s_new / s_old;
+        let ds = s_new - s_old;
+        for &i in &self.free {
+            let nx = x[3 * i] * f;
+            let ny = x[3 * i + 1] * f;
+            if clamp_free {
+                x[3 * i] = nx.clamp(H, s_new + rdx() - H);
+                x[3 * i + 1] = ny.clamp(H, s_new + rdy() - H);
+            } else {
+                x[3 * i] = nx;
+                x[3 * i + 1] = ny;
+            }
+        }
+        for g in &self.groups {
+            let dx = match g.mode {
+                GMode::Rigid | GMode::Trans | GMode::SlideX => (f - 1.0) * g.cx,
+                _ => g.ax * ds,
+            };
+            let dy = match g.mode {
+                GMode::Rigid | GMode::Trans | GMode::SlideY => (f - 1.0) * g.cy,
+                _ => g.ay * ds,
+            };
+            if dx != 0.0 || dy != 0.0 {
+                for &i in &g.members { x[3 * i] += dx; x[3 * i + 1] += dy; }
+            }
+        }
+        self.rebase(x, s_new);
+    }
+
+    #[inline]
+    fn group_motion(g: &Group, u: &[f64], s: f64) -> (f64, f64, f64) {
+        let o = g.dof_off;
+        let (tx, ty, dth) = match g.mode {
+            GMode::Rigid => (u[o], u[o + 1], u[o + 2] / g.r_eff),
+            GMode::Trans => (u[o], u[o + 1], 0.0),
+            GMode::SlideX => (u[o], 0.0, 0.0),
+            GMode::SlideY => (0.0, u[o], 0.0),
+            GMode::Fixed => (0.0, 0.0, 0.0),
+        };
+        (tx + g.ax * (s - g.s0), ty + g.ay * (s - g.s0), dth)
+    }
+
+    /// Expand reduced DOF vector u (geom + s + pairs) into full square vector x (length >= 3n).
+    fn expand_x(&self, u: &[f64], x: &mut [f64]) {
+        assert!(x.len() >= 3 * self.n);
+        let s = u[self.ndof_geom];
+        for &i in &self.free {
+            let o = self.free_off[i];
+            x[3 * i] = u[o]; x[3 * i + 1] = u[o + 1]; x[3 * i + 2] = u[o + 2];
+        }
+        for g in &self.groups {
+            let (tx, ty, dth) = Self::group_motion(g, u, s);
+            let (ct, st) = if dth == 0.0 { (1.0, 0.0) } else { (dth.cos(), dth.sin()) };
+            let (bx, by) = (g.cx + tx, g.cy + ty);
+            for (k, &i) in g.members.iter().enumerate() {
+                let (dx0, dy0, th0) = g.loc[k];
+                x[3 * i] = bx + ct * dx0 - st * dy0;
+                x[3 * i + 1] = by + st * dx0 + ct * dy0;
+                x[3 * i + 2] = th0 + dth;
+            }
+        }
+    }
+
+    /// Expand reduced u into full Prob vector v (3n + 1 + 2*np).
+    fn expand_v(&self, u: &[f64], np: usize) -> Vec<f64> {
+        let mut v = vec![0.0; 3 * self.n + 1 + 2 * np];
+        self.expand_x(u, &mut v[..3 * self.n]);
+        v[3 * self.n] = u[self.ndof_geom];
+        let ou = self.ndof_geom + 1;
+        let ov = 3 * self.n + 1;
+        v[ov..ov + 2 * np].copy_from_slice(&u[ou..ou + 2 * np]);
+        v
+    }
+
+    /// Project full square gradients (gx, gs) into reduced gradient gu (pairs already written by caller).
+    fn project_grad(&self, u: &[f64], x: &[f64], gx: &[f64], gs: f64, gu: &mut [f64], fix_s: bool) {
+        let si = self.ndof_geom;
+        let s = u[si];
+        for &i in &self.free {
+            let o = self.free_off[i];
+            gu[o] = gx[3 * i]; gu[o + 1] = gx[3 * i + 1]; gu[o + 2] = gx[3 * i + 2];
+        }
+        gu[si] = gs;
+        for g in &self.groups {
+            let (tx, ty, _) = Self::group_motion(g, u, s);
+            let (bx, by) = (g.cx + tx, g.cy + ty);
+            let (mut sx, mut sy, mut sth) = (0.0, 0.0, 0.0);
+            for &i in &g.members {
+                let (gxi, gyi, gti) = (gx[3 * i], gx[3 * i + 1], gx[3 * i + 2]);
+                sx += gxi; sy += gyi;
+                if g.mode == GMode::Rigid {
+                    let (rx, ry) = (x[3 * i] - bx, x[3 * i + 1] - by);
+                    sth += gti + rx * gyi - ry * gxi;
+                }
+            }
+            if g.ax != 0.0 { gu[si] += g.ax * sx; }
+            if g.ay != 0.0 { gu[si] += g.ay * sy; }
+            let o = g.dof_off;
+            match g.mode {
+                GMode::Rigid => { gu[o] = sx; gu[o + 1] = sy; gu[o + 2] = sth / g.r_eff; }
+                GMode::Trans => { gu[o] = sx; gu[o + 1] = sy; }
+                GMode::SlideX => { gu[o] = sx; }
+                GMode::SlideY => { gu[o] = sy; }
+                GMode::Fixed => {}
+            }
+        }
+        if fix_s { gu[si] = 0.0; }
+    }
+
+    /// Project full-coordinate SLP constraints (at rebased pose x, group DOFs = 0) into reduced u-coordinates.
+    fn project_cons(&self, cons: Vec<Con>, x: &[f64]) -> Vec<Con> {
+        let si_full = 3 * self.n;
+        let si_u = self.ndof_geom;
+        let mut out = Vec::with_capacity(cons.len());
+        let add = |row: &mut Vec<(usize, f64)>, col: usize, val: f64| {
+            if val == 0.0 { return; }
+            if let Some(e) = row.iter_mut().find(|e| e.0 == col) { e.1 += val; } else { row.push((col, val)); }
+        };
+        for c in cons {
+            let mut nz: Vec<(usize, f64)> = Vec::with_capacity(c.nz.len());
+            for (k, a) in c.nz {
+                if k < si_full {
+                    let i = k / 3;
+                    let comp = k % 3;
+                    if let Some(gi) = self.gid[i] {
+                        let g = &self.groups[gi];
+                        let o = g.dof_off;
+                        let (rx, ry) = (x[3 * i] - g.cx, x[3 * i + 1] - g.cy);
+                        match comp {
+                            0 => {
+                                match g.mode { GMode::Rigid | GMode::Trans | GMode::SlideX => add(&mut nz, o, a), _ => {} }
+                                if g.mode == GMode::Rigid { add(&mut nz, o + 2, -a * ry / g.r_eff); }
+                                if g.ax != 0.0 { add(&mut nz, si_u, a * g.ax); }
+                            }
+                            1 => {
+                                match g.mode { GMode::Rigid | GMode::Trans => add(&mut nz, o + 1, a), GMode::SlideY => add(&mut nz, o, a), _ => {} }
+                                if g.mode == GMode::Rigid { add(&mut nz, o + 2, a * rx / g.r_eff); }
+                                if g.ay != 0.0 { add(&mut nz, si_u, a * g.ay); }
+                            }
+                            _ => {
+                                if g.mode == GMode::Rigid { add(&mut nz, o + 2, a / g.r_eff); }
+                            }
+                        }
+                    } else {
+                        add(&mut nz, self.free_off[i] + comp, a);
+                    }
+                } else if k == si_full {
+                    add(&mut nz, si_u, a);
+                } else {
+                    add(&mut nz, si_u + (k - si_full), a);
+                }
+            }
+            nz.retain(|&(_, v)| v.abs() > 0.0);
+            if !nz.is_empty() { out.push(Con { g: c.g, nz, sp: c.sp }); }
+        }
+        out
+    }
+}
+
 // --dump-lp DIR: append every polish LP (rows, columns with stable keys, Clarabel time) to DIR/lp-<pid>.jsonl
 static DUMP_LP: OnceLock<String> = OnceLock::new();
 static TRACE_TR: OnceLock<bool> = OnceLock::new();
@@ -286,7 +577,7 @@ struct Prob {
 /// Per-thread buffers of Prob::eval (perf 11-14): angles, their sines / cosines, separator angles and theirs, and the
 /// 4 corners (ox, oy, oxa, oya) of every square; resized per evaluation, never shrunk.
 #[derive(Default)]
-struct Scratch { th: Vec<f64>, so: Vec<f64>, co: Vec<f64>, ph: Vec<f64>, pso: Vec<f64>, pco: Vec<f64>, cor: Vec<[f64; 16]> }
+struct Scratch { th: Vec<f64>, so: Vec<f64>, co: Vec<f64>, ph: Vec<f64>, pso: Vec<f64>, pco: Vec<f64>, cor: Vec<[f64; 16]>, x: Vec<f64>, gx: Vec<f64> }
 thread_local! { static EVAL_SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default()); }
 
 #[inline]
@@ -313,6 +604,132 @@ impl Prob {
         let ob = o + 2 * self.pairs.len();
         let nb = self.b.len();
         self.b.copy_from_slice(&v[ob..ob + nb]);
+    }
+    /// Pack reduced DOF vector u (free squares, zeroed group DOFs, s, pair separators).  Requires gr rebased to (x, s).
+    fn pack_u(&self, x: &[f64], s: f64, gr: &Groups) -> Vec<f64> {
+        let mut u = vec![0.0; gr.ndof_geom + 1 + 2 * self.pairs.len()];
+        for &i in &gr.free {
+            let o = gr.free_off[i];
+            u[o] = x[3 * i]; u[o + 1] = x[3 * i + 1]; u[o + 2] = x[3 * i + 2];
+        }
+        u[gr.ndof_geom] = s;
+        let ou = gr.ndof_geom + 1;
+        for (k, p) in self.pairs.iter().enumerate() { u[ou + 2 * k] = p.phi; u[ou + 2 * k + 1] = p.d; }
+        u
+    }
+    /// Unpack reduced DOF vector u back into (x, s) and pair separators.
+    fn unpack_u(&mut self, u: &[f64], gr: &Groups, x: &mut [f64], s: &mut f64) {
+        gr.expand_x(u, x);
+        *s = u[gr.ndof_geom];
+        let ou = gr.ndof_geom + 1;
+        for (k, p) in self.pairs.iter_mut().enumerate() { p.phi = u[ou + 2 * k]; p.d = u[ou + 2 * k + 1]; }
+    }
+    /// Reduced-DOF Augmented Lagrangian value and gradient over u.
+    fn eval_u(&self, u: &[f64], gu: &mut [f64], gr: &Groups) -> f64 {
+        EVAL_SCRATCH.with(|sc| self.eval_u_with(u, gu, gr, &mut sc.borrow_mut()))
+    }
+    fn eval_u_with(&self, u: &[f64], gu: &mut [f64], gr: &Groups, sc: &mut Scratch) -> f64 {
+        let n = self.n;
+        let si = gr.ndof_geom;
+        let ou = si + 1;
+        let s = u[si];
+        let mu = self.mu;
+        gu.fill(0.0);
+        let mut f = if self.fix_s { 0.0 } else { s };
+        let mut gs = if self.fix_s { 0.0 } else { 1.0 };
+        let Scratch { th, so, co, ph, pso, pco, cor, x, gx } = sc;
+        x.resize(3 * n, 0.0);
+        gr.expand_x(u, x);
+        gx.resize(3 * n, 0.0);
+        gx.fill(0.0);
+        let fsc = fast_sc();
+        let np = self.pairs.len();
+        th.clear(); th.extend((0..n).map(|i| x[3 * i + 2]));
+        so.resize(n, 0.0); co.resize(n, 0.0);
+        if fsc {
+            sincos_batch(th, so, co);
+            ph.clear(); ph.extend((0..np).map(|pk| u[ou + 2 * pk]));
+            pso.resize(np, 0.0); pco.resize(np, 0.0);
+            sincos_batch(ph, pso, pco);
+        } else {
+            for i in 0..n { let t = th[i]; co[i] = t.cos(); so[i] = t.sin(); }
+        }
+        cor.resize(n, [0.0; 16]);
+        for i in 0..n {
+            let (c, sn) = (co[i], so[i]);
+            let ci = &mut cor[i];
+            for k in 0..4 {
+                let (ox, oy) = corner_off(c, sn, k);
+                ci[4 * k] = ox; ci[4 * k + 1] = oy;
+            }
+        }
+        let (r, wx, wy) = (rnd(), s + rdx(), s + rdy());
+        let wskip = wall_skip();
+        let wm = H * SQRT2 * (1.0 + 1e-12);
+        for i in 0..n {
+            let (xi, yi) = (x[3 * i], x[3 * i + 1]);
+            if wskip && xi - wm > r && xi + wm < wx - r && yi - wm > r && yi + wm < wy - r && self.wlam[16 * i..16 * i + 16].iter().all(|&l| l == 0.0) { continue; }
+            let ci = &cor[i];
+            for k in 0..4 {
+                let (ox, oy) = (ci[4 * k], ci[4 * k + 1]);
+                let (px, py) = (xi + ox, yi + oy);
+                let gs_w = [-px + r, px - wx + r, -py + r, py - wy + r];
+                for w in 0..4 {
+                    let (fv, dg) = term(gs_w[w], self.wlam[16 * i + 4 * k + w], mu);
+                    f += fv;
+                    if dg != 0.0 {
+                        match w {
+                            0 => { gx[3 * i] -= dg; gx[3 * i + 2] += dg * oy; }
+                            1 => { gx[3 * i] += dg; gx[3 * i + 2] -= dg * oy; gs -= dg; }
+                            2 => { gx[3 * i + 1] -= dg; gx[3 * i + 2] -= dg * ox; }
+                            _ => { gx[3 * i + 1] += dg; gx[3 * i + 2] += dg * ox; gs -= dg; }
+                        }
+                    }
+                }
+            }
+        }
+        let rr = rnd();
+        for (pk, p) in self.pairs.iter().enumerate() {
+            let (i, j) = (p.i, p.j);
+            let phi = u[ou + 2 * pk];
+            let d = u[ou + 2 * pk + 1];
+            let (ux, uy) = if fsc { (pco[pk], pso[pk]) } else { (phi.cos(), phi.sin()) };
+            let (hx, hy) = ((x[3 * i] - x[3 * j]) / 2.0, (x[3 * i + 1] - x[3 * j + 1]) / 2.0);
+            let (mut gx_p, mut gti, mut gtj, mut gphi, mut gd) = (0.0, 0.0, 0.0, 0.0, 0.0);
+            let (ki, kj) = (&cor[i], &cor[j]);
+            for k in 0..4 {
+                let (ox, oy) = (ki[4 * k], ki[4 * k + 1]);
+                let (rx, ry) = (hx + ox, hy + oy);
+                let (fv, dg) = term(ux * rx + uy * ry - d + rr, p.lam[k], mu);
+                f += fv;
+                if dg != 0.0 {
+                    gx_p += dg;
+                    gti += dg * (-ux * oy + uy * ox);
+                    gphi += dg * (-uy * rx + ux * ry);
+                    gd -= dg;
+                }
+                let (ox, oy) = (kj[4 * k], kj[4 * k + 1]);
+                let (rx, ry) = (-hx + ox, -hy + oy);
+                let (fv, dg2) = term(d - (ux * rx + uy * ry) + rr, p.lam[4 + k], mu);
+                f += fv;
+                if dg2 != 0.0 {
+                    gx_p += dg2;
+                    gtj -= dg2 * (-ux * oy + uy * ox);
+                    gphi -= dg2 * (-uy * rx + ux * ry);
+                    gd += dg2;
+                }
+            }
+            if gx_p != 0.0 {
+                gx[3 * i] += 0.5 * gx_p * ux; gx[3 * i + 1] += 0.5 * gx_p * uy;
+                gx[3 * j] -= 0.5 * gx_p * ux; gx[3 * j + 1] -= 0.5 * gx_p * uy;
+            }
+            gx[3 * i + 2] += gti;
+            gx[3 * j + 2] += gtj;
+            gu[ou + 2 * pk] = gphi;
+            gu[ou + 2 * pk + 1] = gd;
+        }
+        gr.project_grad(u, x, gx, gs, gu, self.fix_s);
+        f
     }
     /// Per-square (w, h, da/db, index of b in v or usize::MAX).
     fn shapes(&self, v: &[f64]) -> Vec<(f64, f64, f64, usize)> {
@@ -344,7 +761,7 @@ impl Prob {
         let fsc = fast_sc();
         let np = self.pairs.len();
         let o = 3 * n + 1;
-        let Scratch { th, so, co, ph, pso, pco, cor } = sc;
+        let Scratch { th, so, co, ph, pso, pco, cor, .. } = sc;
         th.clear(); th.extend((0..n).map(|i| v[3 * i + 2]));
         so.resize(n, 0.0); co.resize(n, 0.0);
         if fsc {
@@ -522,9 +939,12 @@ impl Prob {
         for p in self.pairs.drain(..) { old.insert((p.i, p.j), p); }
         let c2 = cut * cut;
         let fz = frozen_mask(n);
+        let grg = GROUPS.read().unwrap();
+        let gr = grg.as_ref();
         for i in 0..n {
             for j in i + 1..n {
                 if !fz.is_empty() && fz[i] && fz[j] { continue; }
+                if let Some(g) = gr { if g.skip_pair(i, j) { continue; } }
                 let (dx, dy) = (x[3 * j] - x[3 * i], x[3 * j + 1] - x[3 * i + 1]);
                 if dx * dx + dy * dy >= c2 { continue; }
                 if let Some(p) = old.remove(&(i, j)) { self.pairs.push(p); continue; }
@@ -1293,14 +1713,35 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
     let mut keys: Vec<(usize, usize)> = p.pairs.iter().map(|q| (q.i, q.j)).collect();
     let mut xref = x.clone();
     let merit = |p: &mut Prob, v: &[f64]| -> f64 { v[3 * p.n] + kappa * p.viol_update(v, false).max(0.0) };
+    let mut gr = groups_clone();
     // LP at the current point with the current branch choice: (pred, w, tau, ncons)
-    let try_lp = |p: &mut Prob, x: &[f64], s: f64, choice: &mut [Option<usize>], r: f64, hq: &[(usize, usize, f64)]| -> Option<(f64, Vec<f64>, Vec<Con>, f64, Vec<f64>, f64)> {
+    let try_lp = |p: &mut Prob, x: &[f64], s: f64, choice: &mut [Option<usize>], r: f64, hq: &[(usize, usize, f64)], gr: &mut Option<Groups>| -> Option<(f64, Vec<f64>, Vec<Con>, f64, Vec<f64>, f64)> {
         snap(p, x, choice, o.cc_tol);
         let v0 = p.pack(x, s);
         let m0 = merit(p, &v0);
-        let cons = p.near(&v0, 5.0 * r + 1e-9);
-        let (w, tau, z) = slp_lp(v0.len(), 3 * p.n, &cons, r, kappa, hq, p)?;
-        Some((m0 - (s + r * w[3 * p.n] + kappa * r * tau), w, cons, m0, z, tau))
+        let cons0 = p.near(&v0, 5.0 * r + 1e-9);
+        if let Some(ref mut g) = gr {
+            g.rebase(x, s);
+            let cons = g.project_cons(cons0, x);
+            let nu = g.ndof_geom + 1 + 2 * p.pairs.len();
+            let si = g.ndof_geom;
+            let (w, tau, z) = slp_lp(nu, si, &cons, r, kappa, hq, p)?;
+            Some((m0 - (s + r * w[si] + kappa * r * tau), w, cons, m0, z, tau))
+        } else {
+            let (w, tau, z) = slp_lp(v0.len(), 3 * p.n, &cons0, r, kappa, hq, p)?;
+            Some((m0 - (s + r * w[3 * p.n] + kappa * r * tau), w, cons0, m0, z, tau))
+        }
+    };
+    let apply_step = |p: &Prob, x: &[f64], s: f64, v0: &[f64], w: &[f64], r: f64, gr: &Option<Groups>| -> Vec<f64> {
+        let mut v1 = if let Some(ref g) = gr {
+            let u0 = p.pack_u(x, s, g);
+            let u1: Vec<f64> = (0..u0.len()).map(|k| u0[k] + r * w[k]).collect();
+            g.expand_v(&u1, p.pairs.len())
+        } else {
+            (0..v0.len()).map(|k| v0[k] + r * w[k]).collect()
+        };
+        p.tie(v0, &mut v1);
+        v1
     };
     let mut stalls = 0;
     let (mut fin_prev, mut fin_tried): (u64, std::collections::HashSet<u64>) = (0, std::collections::HashSet::new());
@@ -1324,7 +1765,7 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
             xref = x.clone();
         }
         LP_IT.store(it, Ordering::Relaxed); LP_TAG.store(0, Ordering::Relaxed);
-        let Some((pred, w, mut cons, m0, zd, tau0)) = try_lp(p, &x, s, &mut choice, r, &hq) else { r /= 4.0; if r < o.rmin { why = "lp_fail"; break; } continue; };
+        let Some((pred, w, mut cons, m0, zd, tau0)) = try_lp(p, &x, s, &mut choice, r, &hq, &mut gr) else { r /= 4.0; if r < o.rmin { why = "lp_fail"; break; } continue; };
         let small = pred < 1e-14 * s.max(1.0) || r < o.rmin;
         if small {
             // branch search: flip one ambiguous pair at a time, keep the best predicted decrease
@@ -1352,7 +1793,7 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
                     ch[pk] = Some(c);
                     LP_TAG.store(2, Ordering::Relaxed);
                     FLIP_LPS.fetch_add(1, Ordering::Relaxed);
-                    if let Some((pr2, ..)) = try_lp(p, &x, s, &mut ch, rt, &hq) {
+                    if let Some((pr2, ..)) = try_lp(p, &x, s, &mut ch, rt, &hq, &mut gr) {
                         if pr2 > 1e-12 * s && best.map_or(true, |b| pr2 > b.0) { best = Some((pr2, pk, c)); }
                     }
                     if best.is_some() { break; }
@@ -1371,9 +1812,8 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
             }
         }
         let v0 = p.pack(&x, s);
-        let nv = v0.len();
-        let mut v1: Vec<f64> = (0..nv).map(|k| v0[k] + r * w[k]).collect();
-        p.tie(&v0, &mut v1);
+        let (nv, si_lp) = if let Some(ref g) = gr { (g.ndof_geom + 1 + 2 * p.pairs.len(), g.ndof_geom) } else { (v0.len(), 3 * n) };
+        let mut v1 = apply_step(p, &x, s, &v0, &w, r, &gr);
         let mut m1 = merit(p, &v1);
         let mut rho = (m0 - m1) / pred;
         let rho_pre = rho;
@@ -1389,11 +1829,10 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
             // Active-set SOC, default since 10-13 (PACKER "Q2" + race): min-norm correction on the step LP's active set, LP as fallback; FQ_SOC_AS=0 restores the SOC LP
             static SOC_AS: OnceLock<bool> = OnceLock::new();
             let as_w = if *SOC_AS.get_or_init(|| std::env::var("FQ_SOC_AS").map(|v| v != "0").unwrap_or(true)) && hq.is_empty() {
-                soc_active(nv, 3 * n, &cons, &g_old, r, &w, tau0)
+                soc_active(nv, si_lp, &cons, &g_old, r, &w, tau0)
             } else { None };
-            if let Some((w2, _, _)) = as_w.map(|w2| (w2, 0.0, Vec::new())).or_else(|| slp_lp(nv, 3 * n, &cons, r, kappa, &hq, p)) {
-                let mut v2: Vec<f64> = (0..nv).map(|k| v0[k] + r * w2[k]).collect();
-                p.tie(&v0, &mut v2);
+            if let Some((w2, _, _)) = as_w.map(|w2| (w2, 0.0, Vec::new())).or_else(|| slp_lp(nv, si_lp, &cons, r, kappa, &hq, p)) {
+                let v2 = apply_step(p, &x, s, &v0, &w2, r, &gr);
                 let m2 = merit(p, &v2);
                 if m2 < m1 { m1 = m2; v1 = v2; rho = (m0 - m1) / pred; }
             }
@@ -1459,7 +1898,7 @@ fn polish(p: &mut Prob, s0: f64, x0: &[f64], o: &POpt, trace: &mut Vec<(usize, f
     snap(p, &x, &mut choice, o.cc_tol);
     // final force network: one LP at small R at the final point
     LP_TAG.store(3, Ordering::Relaxed);
-    if let Some((_, _, cons, _, z, _)) = try_lp(p, &x, s, &mut choice, r.max(1e-9).min(1e-6), &[]) {
+    if let Some((_, _, cons, _, z, _)) = try_lp(p, &x, s, &mut choice, r.max(1e-9).min(1e-6), &[], &mut gr) {
         let v = p.pack(&x, s);
         *p_load = load_keys(p, &v, &cons, &z);
     }
@@ -1730,14 +2169,26 @@ fn relax_fixed_tol(p: &mut Prob, s: f64, x0: &[f64], skin: f64, maxit: usize, gt
     for pr in p.pairs.iter_mut() { pr.lam = [0.0; 8]; }
     let mut nev = 0;
     let mut viol = f64::INFINITY;
+    let mut gr = groups_clone();
     for _round in 0..20 {
         let xref = x.clone();
-        let mut v = p.pack(&x, s);
-        let (_, ne, _) = { let pr = &*p; lbfgs(&mut |vv: &[f64], gg: &mut [f64]| pr.eval(vv, gg), &mut v, maxit, gtol, 0.05) };
-        nev += ne;
-        p.unpack(&v);
-        x.copy_from_slice(&v[..3 * n]);
-        viol = p.viol_update(&v, false);
+        if let Some(ref mut g) = gr {
+            g.rebase(&x, s);
+            let mut u = p.pack_u(&x, s, g);
+            let (_, ne, _) = { let pr = &*p; let gref = &*g; lbfgs(&mut |uu: &[f64], gg: &mut [f64]| pr.eval_u(uu, gg, gref), &mut u, maxit, gtol, 0.05) };
+            nev += ne;
+            let mut sd = s;
+            p.unpack_u(&u, g, &mut x, &mut sd);
+            let v = p.pack(&x, s);
+            viol = p.viol_update(&v, false);
+        } else {
+            let mut v = p.pack(&x, s);
+            let (_, ne, _) = { let pr = &*p; lbfgs(&mut |vv: &[f64], gg: &mut [f64]| pr.eval(vv, gg), &mut v, maxit, gtol, 0.05) };
+            nev += ne;
+            p.unpack(&v);
+            x.copy_from_slice(&v[..3 * n]);
+            viol = p.viol_update(&v, false);
+        }
         let mut dmax: f64 = 0.0;
         for i in 0..n { dmax = dmax.max((x[3 * i] - xref[3 * i]).hypot(x[3 * i + 1] - xref[3 * i + 1])); }
         if dmax > 0.5 * skin { p.rebuild(&x, cut); continue; }
@@ -1832,20 +2283,35 @@ fn quench(s0: f64, x0: &[f64], o: &QOpt) -> (f64, Vec<f64>, usize, usize, f64, P
         let mut g = DIVLOG.lock().unwrap(); g.phase += 1;
         (area_bound(n), f64::INFINITY, [None::<usize>; 3], g.phase)
     } else { (0.0, 0.0, [None; 3], 0) };
+    let mut gr = groups_clone();
     while outer < o.max_outer && !stopped() {
         outer += 1;
-        let mut v = p.pack(&x, s);
         let s_prev = s;
         let mut gtol = (o.gtol_c / p.mu.sqrt()).max(o.gtol_min);
         if o.gtol_viol > 0.0 { gtol = gtol.min(o.gtol_viol * prev_v).max(o.gtol_min); }
-        let (_, ne, gi) = {
-            let pr = &p;
-            lbfgs(&mut |vv: &[f64], gg: &mut [f64]| pr.eval(vv, gg), &mut v, 20000, gtol, 0.05)
+        let (v, ne, gi) = if let Some(ref mut g) = gr {
+            g.rebase(&x, s);
+            let mut u = p.pack_u(&x, s, g);
+            let (_, ne, gi) = {
+                let pr = &p;
+                let gref = &*g;
+                lbfgs(&mut |uu: &[f64], gg: &mut [f64]| pr.eval_u(uu, gg, gref), &mut u, 20000, gtol, 0.05)
+            };
+            p.unpack_u(&u, g, &mut x, &mut s);
+            let v = p.pack(&x, s);
+            (v, ne, gi)
+        } else {
+            let mut v = p.pack(&x, s);
+            let (_, ne, gi) = {
+                let pr = &p;
+                lbfgs(&mut |vv: &[f64], gg: &mut [f64]| pr.eval(vv, gg), &mut v, 20000, gtol, 0.05)
+            };
+            p.unpack(&v);
+            x.copy_from_slice(&v[..3 * n]);
+            s = v[3 * n];
+            (v, ne, gi)
         };
         nev += ne;
-        p.unpack(&v);
-        x.copy_from_slice(&v[..3 * n]);
-        s = v[3 * n];
         if dl {
             let ratio = s / slb;
             dmin = dmin.min(ratio);
@@ -1995,9 +2461,15 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
         set_soft(0.0);
         set_frozen(sarg(&a, "--freeze"), n);
         let fz = frozen_mask(n);
-        let fr = |i: usize| !fz.is_empty() && fz[i];
         let x_in = x.clone();
         set_anchor(sarg(&a, "--anchor-x"), sarg(&a, "--anchor-y"), n, s, &x);
+        set_groups(sarg(&a, "--groups"), n, s, &x);
+        if groups_on() {
+            assert!(fz.is_empty() && !anchors_on(), "--groups: cannot combine with --freeze / --anchor-x / --anchor-y");
+            assert!(!a.iter().any(|t| t == "--soft-a0" || t == "--sqp" || t == "--finish" || t == "--shrink"), "--groups: not with --soft-a0 / --sqp / --finish / --shrink");
+        }
+        let gr_mask: Vec<bool> = GROUPS.read().unwrap().as_ref().map(|g| g.gid.iter().map(|q| q.is_some()).collect()).unwrap_or_default();
+        let fr = |i: usize| (!fz.is_empty() && fz[i]) || (!gr_mask.is_empty() && gr_mask[i]);
         if anchors_on() {
             assert!(!a.iter().any(|t| t == "--sqp" || t == "--finish" || t == "--shrink"), "--anchor-x / --anchor-y: not with --sqp / --finish / --shrink");
         }
@@ -2031,8 +2503,13 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
                 x = xq; sq
             } else { s };
             let mut sh = sa * arg(&a, "--hold-f", 1.0);
-            for i in (0..n).filter(|&i| !fr(i)) { x[3 * i] *= sh / sa; x[3 * i + 1] *= sh / sa; }
-            anchor_pos(&mut x, sh);
+            if let Some(ref mut g) = *GROUPS.write().unwrap() {
+                g.rebase(&x, sa);
+                g.scale_box(&mut x, sa, sh, false);
+            } else {
+                for i in (0..n).filter(|&i| !fr(i)) { x[3 * i] *= sh / sa; x[3 * i + 1] *= sh / sa; }
+                anchor_pos(&mut x, sh);
+            }
             let mut p = Prob { n, pairs: Vec::new(), wlam: vec![0.0; 16 * n], mu: 1.0, fix_s: true, b: Vec::new() };
             let mut vlast = 0.0;
             // 10-24 (PACKER "RS1"): --round-maxit / --round-gtol = inner L-BFGS budget of each hardening step (default the
@@ -2106,11 +2583,16 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
         }
         let lo: f64 = arg(&a, "--loosen", 1.02);
         let s1 = s * lo;
-        for i in (0..n).filter(|&i| !fr(i)) {
-            x[3 * i] = (x[3 * i] * lo).clamp(H, s1 + rdx() - H);
-            x[3 * i + 1] = (x[3 * i + 1] * lo).clamp(H, s1 + rdy() - H);
+        if let Some(ref mut g) = *GROUPS.write().unwrap() {
+            g.rebase(&x, s);
+            g.scale_box(&mut x, s, s1, true);
+        } else {
+            for i in (0..n).filter(|&i| !fr(i)) {
+                x[3 * i] = (x[3 * i] * lo).clamp(H, s1 + rdx() - H);
+                x[3 * i + 1] = (x[3 * i + 1] * lo).clamp(H, s1 + rdy() - H);
+            }
+            anchor_pos(&mut x, s1);
         }
-        anchor_pos(&mut x, s1);
         let o = alm_opt(&a, false);
         let (mut sq, mut xq, nev, outer, viol, mut prob) = if a.iter().any(|t| t == "--no-alm") || stopped() {
             // already (nearly) feasible: polish directly
@@ -2146,8 +2628,11 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
             let d = (0..n).filter(|&i| fz[i]).map(|i| (xq[3 * i] - xr[3 * i]).abs().max((xq[3 * i + 1] - xr[3 * i + 1]).abs()).max(H * SQRT2 * (xq[3 * i + 2] - xr[3 * i + 2]).abs())).fold(0.0f64, f64::max);
             format!(", \"frozen\": {}, \"frozen_dmax\": {:.3e}", fz.iter().filter(|&&b| b).count(), d)
         };
+        let groups_info = if let Some(ref g) = *GROUPS.read().unwrap() {
+            format!(", \"groups\": {}, \"free\": {}, \"ndof\": {}", g.groups.len(), g.free.len(), g.ndof_geom)
+        } else { String::new() };
         let json = format!("{{\"s\": {:.15}, \"s_alm\": {:.15}, \"viol\": {:.2e}, \"evals\": {}, \"outer\": {}, \"slp_it\": {}, \"slp_r\": {:.1e}, \"flips\": {}, \"min_gap\": {:.2e}, \"min_wall\": {:.2e}, \"sec\": {:.3}, \"s_coarse\": {:.15}, \"t_alm\": {:.3}, \"s_alm0\": {:.15}, \"trace\": [{}], \"fp\": \"{:016x}\", \"ncontacts\": {}{}{}}}",
-                 sr, sq, viol, nev, outer, pit, pr, flips, mg, mw, t0.elapsed().as_secs_f64(), s_coarse, t_alm, s_alm0, trace.iter().map(|q| format!("[{},{:.4},{:.15},{},{:.3e},{:.3e},{},{}]", q.0, q.1, q.2, q.3, q.4, q.5, q.6, q.7)).collect::<Vec<_>>().join(","), fp, ncont, format!(", \"fin\": [{}]", FIN_LOG.lock().unwrap().iter().map(|q| format!("\"{q}\"")).collect::<Vec<_>>().join(",")) + &if a.iter().any(|t| t == "--ident") { format!(", \"fps\": [{}]", IDENT_FPS.lock().unwrap().iter().map(|h| format!("\"{:016x}\"", h)).collect::<Vec<_>>().join(",")) } else { String::new() }, round_info + &soft_info + &frozen_info);
+                 sr, sq, viol, nev, outer, pit, pr, flips, mg, mw, t0.elapsed().as_secs_f64(), s_coarse, t_alm, s_alm0, trace.iter().map(|q| format!("[{},{:.4},{:.15},{},{:.3e},{:.3e},{},{}]", q.0, q.1, q.2, q.3, q.4, q.5, q.6, q.7)).collect::<Vec<_>>().join(","), fp, ncont, format!(", \"fin\": [{}]", FIN_LOG.lock().unwrap().iter().map(|q| format!("\"{q}\"")).collect::<Vec<_>>().join(",")) + &if a.iter().any(|t| t == "--ident") { format!(", \"fps\": [{}]", IDENT_FPS.lock().unwrap().iter().map(|h| format!("\"{:016x}\"", h)).collect::<Vec<_>>().join(",")) } else { String::new() }, round_info + &soft_info + &frozen_info + &groups_info);
         let tr = TRAJ.lock().unwrap();
         let se = *SLP_EXIT.lock().unwrap();
         let extra = format!(", \"slp_exit\": \"{}\", \"slp_amb\": {}, \"slp_amb_kept\": {}, \"slp_flip_lps\": {}, \"deadline\": {}, \"diverged\": {}{}", se.0, se.1, se.2, se.3, late(), DIVERGED.load(Ordering::Relaxed),
@@ -2241,23 +2726,65 @@ fn main() {
             set_rnd(arg(&a, "--round-r0", 0.0));
             let se: f64 = arg(&a, "--soft-a0", 0.0);
             set_soft(se);
+            set_groups(sarg(&a, "--groups"), n, s, &x);
             let mut p = Prob { n, pairs: Vec::new(), wlam: (0..16 * n).map(|_| r.f()).collect(), mu: 37.0, fix_s: false,
                                b: if se > 0.0 { (0..n).map(|_| r.gauss()).collect() } else { Vec::new() } };
             p.rebuild(&x, SQRT2 + 0.4);
             for pr in p.pairs.iter_mut() { for l in pr.lam.iter_mut() { *l = r.f(); } pr.phi += 0.1 * r.gauss(); pr.d += 0.05 * r.gauss(); }
-            let v = p.pack(&x, s * 0.97);
-            let mut g = vec![0.0; v.len()];
-            p.eval(&v, &mut g);
-            let mut worst: f64 = 0.0;
-            let mut gw = vec![0.0; v.len()];
-            for k in 0..v.len() {
+            if let Some(mut gr) = groups_clone() {
+                let mut u = p.pack_u(&x, s * 0.97, &gr);
+                // kick group DOFs too so nonlinear rotation derivatives away from dth = 0 are tested
+                for k in 0..gr.ndof_geom { u[k] += 0.03 * r.gauss(); }
+                let mut g = vec![0.0; u.len()];
+                p.eval_u(&u, &mut g, &gr);
+                let mut worst: f64 = 0.0;
+                let mut gw = vec![0.0; u.len()];
+                for k in 0..u.len() {
+                    let h = 1e-6;
+                    let mut a1 = u.clone(); a1[k] += h;
+                    let mut a2 = u.clone(); a2[k] -= h;
+                    let fd = (p.eval_u(&a1, &mut gw, &gr) - p.eval_u(&a2, &mut gw, &gr)) / (2.0 * h);
+                    worst = worst.max((fd - g[k]).abs() / (1.0 + g[k].abs()));
+                }
+                // also verify SLP projected Jacobian (project_cons) at the rebased point
+                let mut x_now = vec![0.0; 3 * n];
+                let mut s_now = 0.0;
+                p.unpack_u(&u, &gr, &mut x_now, &mut s_now);
+                gr.rebase(&x_now, s_now);
+                let mut ch = vec![None; p.pairs.len()];
+                snap(&mut p, &x_now, &mut ch, 1e-7);
+                let v0 = p.pack(&x_now, s_now);
+                let cons_u = gr.project_cons(p.near(&v0, 0.2), &x_now);
+                let u0 = p.pack_u(&x_now, s_now, &gr);
+                let mut worst_j: f64 = 0.0;
                 let h = 1e-6;
-                let mut a1 = v.clone(); a1[k] += h;
-                let mut a2 = v.clone(); a2[k] -= h;
-                let fd = (p.eval(&a1, &mut gw) - p.eval(&a2, &mut gw)) / (2.0 * h);
-                worst = worst.max((fd - g[k]).abs() / (1.0 + g[k].abs()));
+                for c in &cons_u {
+                    for &(col, a_an) in &c.nz {
+                        let mut u1 = u0.clone(); u1[col] += h;
+                        let mut u2 = u0.clone(); u2[col] -= h;
+                        let mut v1 = gr.expand_v(&u1, p.pairs.len()); p.tie(&v0, &mut v1);
+                        let mut v2 = gr.expand_v(&u2, p.pairs.len()); p.tie(&v0, &mut v2);
+                        let fd = (p.g_at(&v1, c.sp) - p.g_at(&v2, c.sp)) / (2.0 * h);
+                        worst_j = worst_j.max((fd - a_an).abs() / (1.0 + a_an.abs()));
+                    }
+                }
+                println!("groups {} free {} dim {} pairs {} worst_eval {:.2e} worst_slp_jac {:.2e} (rows {})",
+                         gr.groups.len(), gr.free.len(), u.len(), p.pairs.len(), worst, worst_j, cons_u.len());
+            } else {
+                let v = p.pack(&x, s * 0.97);
+                let mut g = vec![0.0; v.len()];
+                p.eval(&v, &mut g);
+                let mut worst: f64 = 0.0;
+                let mut gw = vec![0.0; v.len()];
+                for k in 0..v.len() {
+                    let h = 1e-6;
+                    let mut a1 = v.clone(); a1[k] += h;
+                    let mut a2 = v.clone(); a2[k] -= h;
+                    let fd = (p.eval(&a1, &mut gw) - p.eval(&a2, &mut gw)) / (2.0 * h);
+                    worst = worst.max((fd - g[k]).abs() / (1.0 + g[k].abs()));
+                }
+                println!("dim {} pairs {} worst rel err {:.2e}", v.len(), p.pairs.len(), worst);
             }
-            println!("dim {} pairs {} worst rel err {:.2e}", v.len(), p.pairs.len(), worst);
         }
         _ => { eprintln!("usage: fq quench|check --in FILE ..."); std::process::exit(2); }
     }
