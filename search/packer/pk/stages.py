@@ -435,7 +435,7 @@ for _f in (freeze, release, keep_best):
 
 def _quench(st, rng, ctx, opt):
     """one fq quench of st under QOpt opt (frozen squares, seeds for kicks, the ctx deadline) -> (State, info)"""
-    from .engine import fq_quench
+    from .engine import fq_quench, fq_sha
     if st.frozen.any():
         opt = opt.but(freeze=st.freeze_spec())
     if opt.kick or opt.round_kick or opt.soft_kick:
@@ -456,6 +456,7 @@ def _quench(st, rng, ctx, opt):
         return st, dict(failed='diverged', sec=d.get('sec'))
     ok = (d.get('min_gap') is None or d['min_gap'] >= 0) and (d.get('min_wall') is None or d['min_wall'] >= 0)
     info = {k: d.get(k) for k in ('s', 'viol', 's_alm', 'frozen_dmax', 'deadline') if d.get(k) is not None}
+    info['fq_sha'] = fq_sha()
     # 11-14: why fq's SLP phase ended and the stall's ambiguous pairs (fq JSON slp_*; absent from older binaries),
     # SLP iterations, flips, contact fingerprint of the final load network
     info.update({k: d.get(k) for k in ('slp_exit', 'slp_amb', 'slp_amb_kept', 'slp_flip_lps', 'slp_it', 'flips', 'fp',

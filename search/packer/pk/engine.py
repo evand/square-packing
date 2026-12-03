@@ -154,7 +154,8 @@ class QResult:
 
     @property
     def ok(self):
-        return self.p is not None and self.stats.get('min_gap', -1) >= 0 and self.stats.get('min_wall', -1) >= 0
+        mg, mw = self.stats.get('min_gap'), self.stats.get('min_wall')
+        return self.p is not None and (mg is not None and mg >= 0) and (mw is not None and mw >= 0)
 
     @property
     def s(self):
@@ -351,6 +352,11 @@ def _bin_hash(path):
                 h.update(b)
         _BIN_HASH[k] = h.hexdigest()
     return _BIN_HASH[k]
+
+
+def fq_sha(binary=None):
+    """short sha256 (12 hex chars) of the fq binary, cached per (path, size, mtime)"""
+    return _bin_hash(binary or FQ_BIN)[:12]
 
 
 def _cache_dir():
