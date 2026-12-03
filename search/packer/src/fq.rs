@@ -123,7 +123,9 @@ struct Group {
     cy: f64,
     s0: f64,
     loc: Vec<(f64, f64, f64)>, // (dx0, dy0, th0) relative to (cx, cy)
-    r_eff: f64,
+    wall_cand: Vec<bool>,      // per member: can potentially touch a container wall
+    s_trans: f64,              // translation variable scale (u_tx = s_trans * tx)
+    r_eff: f64,                // rotation variable scale (u_dth = r_eff * dth)
     dof_off: usize,
     ndof: usize,
 }
@@ -133,9 +135,15 @@ struct Groups {
     n: usize,
     groups: Vec<Group>,
     gid: Vec<Option<usize>>,
+    mem_pos: Vec<usize>,       // index of square i within its group's members/loc
     free: Vec<usize>,
     free_off: Vec<usize>,
     ndof_geom: usize,
+}
+
+fn grp_pow() -> f64 {
+    static P: OnceLock<f64> = OnceLock::new();
+    *P.get_or_init(|| std::env::var("FQ_GRP_POW").ok().and_then(|v| v.parse().ok()).unwrap_or(0.25))
 }
 
 static GROUPS: RwLock<Option<Groups>> = RwLock::new(None);
@@ -179,9 +187,14 @@ fn set_groups(spec: Option<String>, n: usize, s0: f64, x: &[f64]) {
             gid[i] = Some(gidx);
         }
         let ndof = match mode { GMode::Rigid => 3, GMode::Trans => 2, GMode::SlideX | GMode::SlideY => 1, GMode::Fixed => 0 };
-        groups.push(Group { members, mode, ax, ay, cx: 0.0, cy: 0.0, s0, loc: Vec::new(), r_eff: 1.0, dof_off: 0, ndof });
+        let wc = vec![true; members.len()];
+        groups.push(Group { members, mode, ax, ay, cx: 0.0, cy: 0.0, s0, loc: Vec::new(), wall_cand: wc, s_trans: 1.0, r_eff: 1.0, dof_off: 0, ndof });
     }
     if groups.is_empty() { *GROUPS.write().unwrap() = None; return; }
+    let mut mem_pos = vec![0usize; n];
+    for g in &groups {
+        for (k, &i) in g.members.iter().enumerate() { mem_pos[i] = k; }
+    }
     let mut free = Vec::new();
     let mut free_off = vec![usize::MAX; n];
     let mut off = 0usize;
@@ -196,13 +209,14 @@ fn set_groups(spec: Option<String>, n: usize, s0: f64, x: &[f64]) {
         g.dof_off = off;
         off += g.ndof;
     }
-    let mut gr = Groups { n, groups, gid, free, free_off, ndof_geom: off };
+    let mut gr = Groups { n, groups, gid, mem_pos, free, free_off, ndof_geom: off };
     gr.rebase(x, s0);
     *GROUPS.write().unwrap() = Some(gr);
 }
 
 impl Groups {
     fn rebase(&mut self, x: &[f64], s: f64) {
+        let gp = grp_pow();
         for g in self.groups.iter_mut() {
             let m = g.members.len() as f64;
             let mut cx = 0.0; let mut cy = 0.0;
@@ -211,12 +225,36 @@ impl Groups {
             g.cx = cx; g.cy = cy; g.s0 = s;
             g.loc.clear(); g.loc.reserve(g.members.len());
             let mut rmax: f64 = 0.0;
+            let (mut xlo, mut xhi, mut ylo, mut yhi) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
             for &i in &g.members {
                 let (dx, dy) = (x[3 * i] - cx, x[3 * i + 1] - cy);
                 rmax = rmax.max(dx.hypot(dy));
+                xlo = xlo.min(dx); xhi = xhi.max(dx); ylo = ylo.min(dy); yhi = yhi.max(dy);
                 g.loc.push((dx, dy, x[3 * i + 2]));
             }
-            g.r_eff = rmax.max(1.0);
+            g.s_trans = m.powf(gp);
+            g.r_eff = rmax.max(1.0) * g.s_trans;
+            // Mark members that can potentially touch a container wall (strictly interior grid squares cannot)
+            g.wall_cand.resize(g.members.len(), true);
+            if g.mode != GMode::Rigid && g.members.len() > 8 {
+                for (k, &(dx, dy, _)) in g.loc.iter().enumerate() {
+                    g.wall_cand[k] = dx <= xlo + 0.15 || dx >= xhi - 0.15 || dy <= ylo + 0.15 || dy >= yhi - 0.15;
+                }
+            } else if g.mode == GMode::Rigid && g.members.len() > 12 {
+                // Interior squares with >= 4 same-group neighbors at distance <= 1.25 cannot touch a wall
+                for (k, &(dx, dy, _)) in g.loc.iter().enumerate() {
+                    let mut nb = 0usize;
+                    for (k2, &(dx2, dy2, _)) in g.loc.iter().enumerate() {
+                        if k2 != k && (dx - dx2).powi(2) + (dy - dy2).powi(2) <= 1.5625 {
+                            nb += 1;
+                            if nb >= 4 { break; }
+                        }
+                    }
+                    g.wall_cand[k] = nb < 4;
+                }
+            } else {
+                for w in g.wall_cand.iter_mut() { *w = true; }
+            }
         }
     }
 
@@ -267,13 +305,36 @@ impl Groups {
     fn group_motion(g: &Group, u: &[f64], s: f64) -> (f64, f64, f64) {
         let o = g.dof_off;
         let (tx, ty, dth) = match g.mode {
-            GMode::Rigid => (u[o], u[o + 1], u[o + 2] / g.r_eff),
-            GMode::Trans => (u[o], u[o + 1], 0.0),
-            GMode::SlideX => (u[o], 0.0, 0.0),
-            GMode::SlideY => (0.0, u[o], 0.0),
+            GMode::Rigid => (u[o] / g.s_trans, u[o + 1] / g.s_trans, u[o + 2] / g.r_eff),
+            GMode::Trans => (u[o] / g.s_trans, u[o + 1] / g.s_trans, 0.0),
+            GMode::SlideX => (u[o] / g.s_trans, 0.0, 0.0),
+            GMode::SlideY => (0.0, u[o] / g.s_trans, 0.0),
             GMode::Fixed => (0.0, 0.0, 0.0),
         };
         (tx + g.ax * (s - g.s0), ty + g.ay * (s - g.s0), dth)
+    }
+
+    /// Expand ONLY active squares (those in pairs or wall candidates) from u into x.
+    fn expand_active(&self, u: &[f64], x: &mut [f64], active: &[usize], gpose: &mut Vec<(f64, f64, f64, f64, f64)>) {
+        let s = u[self.ndof_geom];
+        gpose.clear();
+        for g in &self.groups {
+            let (tx, ty, dth) = Self::group_motion(g, u, s);
+            let (ct, st) = if dth == 0.0 { (1.0, 0.0) } else { (dth.cos(), dth.sin()) };
+            gpose.push((g.cx + tx, g.cy + ty, ct, st, dth));
+        }
+        for &i in active {
+            if let Some(gi) = self.gid[i] {
+                let (bx, by, ct, st, dth) = gpose[gi];
+                let (dx0, dy0, th0) = self.groups[gi].loc[self.mem_pos[i]];
+                x[3 * i] = bx + ct * dx0 - st * dy0;
+                x[3 * i + 1] = by + st * dx0 + ct * dy0;
+                x[3 * i + 2] = th0 + dth;
+            } else {
+                let o = self.free_off[i];
+                x[3 * i] = u[o]; x[3 * i + 1] = u[o + 1]; x[3 * i + 2] = u[o + 2];
+            }
+        }
     }
 
     /// Expand reduced DOF vector u (geom + s + pairs) into full square vector x (length >= 3n).
@@ -308,36 +369,34 @@ impl Groups {
         v
     }
 
-    /// Project full square gradients (gx, gs) into reduced gradient gu (pairs already written by caller).
-    fn project_grad(&self, u: &[f64], x: &[f64], gx: &[f64], gs: f64, gu: &mut [f64], fix_s: bool) {
+    /// Project active square gradients (gx, gs) into reduced gradient gu (pairs already written by caller).
+    fn project_grad_active(&self, x: &[f64], gx: &[f64], gs: f64, gu: &mut [f64], fix_s: bool, active: &[usize], gpose: &[(f64, f64, f64, f64, f64)]) {
         let si = self.ndof_geom;
-        let s = u[si];
-        for &i in &self.free {
-            let o = self.free_off[i];
-            gu[o] = gx[3 * i]; gu[o + 1] = gx[3 * i + 1]; gu[o + 2] = gx[3 * i + 2];
-        }
         gu[si] = gs;
-        for g in &self.groups {
-            let (tx, ty, _) = Self::group_motion(g, u, s);
-            let (bx, by) = (g.cx + tx, g.cy + ty);
-            let (mut sx, mut sy, mut sth) = (0.0, 0.0, 0.0);
-            for &i in &g.members {
+        for &i in active {
+            if let Some(gi) = self.gid[i] {
+                let g = &self.groups[gi];
                 let (gxi, gyi, gti) = (gx[3 * i], gx[3 * i + 1], gx[3 * i + 2]);
-                sx += gxi; sy += gyi;
-                if g.mode == GMode::Rigid {
-                    let (rx, ry) = (x[3 * i] - bx, x[3 * i + 1] - by);
-                    sth += gti + rx * gyi - ry * gxi;
+                if gxi == 0.0 && gyi == 0.0 && gti == 0.0 { continue; }
+                if g.ax != 0.0 { gu[si] += g.ax * gxi; }
+                if g.ay != 0.0 { gu[si] += g.ay * gyi; }
+                let o = g.dof_off;
+                match g.mode {
+                    GMode::Rigid => {
+                        let (bx, by, _, _, _) = gpose[gi];
+                        let (rx, ry) = (x[3 * i] - bx, x[3 * i + 1] - by);
+                        gu[o] += gxi / g.s_trans;
+                        gu[o + 1] += gyi / g.s_trans;
+                        gu[o + 2] += (gti + rx * gyi - ry * gxi) / g.r_eff;
+                    }
+                    GMode::Trans => { gu[o] += gxi / g.s_trans; gu[o + 1] += gyi / g.s_trans; }
+                    GMode::SlideX => { gu[o] += gxi / g.s_trans; }
+                    GMode::SlideY => { gu[o] += gyi / g.s_trans; }
+                    GMode::Fixed => {}
                 }
-            }
-            if g.ax != 0.0 { gu[si] += g.ax * sx; }
-            if g.ay != 0.0 { gu[si] += g.ay * sy; }
-            let o = g.dof_off;
-            match g.mode {
-                GMode::Rigid => { gu[o] = sx; gu[o + 1] = sy; gu[o + 2] = sth / g.r_eff; }
-                GMode::Trans => { gu[o] = sx; gu[o + 1] = sy; }
-                GMode::SlideX => { gu[o] = sx; }
-                GMode::SlideY => { gu[o] = sy; }
-                GMode::Fixed => {}
+            } else {
+                let o = self.free_off[i];
+                gu[o] = gx[3 * i]; gu[o + 1] = gx[3 * i + 1]; gu[o + 2] = gx[3 * i + 2];
             }
         }
         if fix_s { gu[si] = 0.0; }
@@ -364,12 +423,12 @@ impl Groups {
                         let (rx, ry) = (x[3 * i] - g.cx, x[3 * i + 1] - g.cy);
                         match comp {
                             0 => {
-                                match g.mode { GMode::Rigid | GMode::Trans | GMode::SlideX => add(&mut nz, o, a), _ => {} }
+                                match g.mode { GMode::Rigid | GMode::Trans | GMode::SlideX => add(&mut nz, o, a / g.s_trans), _ => {} }
                                 if g.mode == GMode::Rigid { add(&mut nz, o + 2, -a * ry / g.r_eff); }
                                 if g.ax != 0.0 { add(&mut nz, si_u, a * g.ax); }
                             }
                             1 => {
-                                match g.mode { GMode::Rigid | GMode::Trans => add(&mut nz, o + 1, a), GMode::SlideY => add(&mut nz, o, a), _ => {} }
+                                match g.mode { GMode::Rigid | GMode::Trans => add(&mut nz, o + 1, a / g.s_trans), GMode::SlideY => add(&mut nz, o, a / g.s_trans), _ => {} }
                                 if g.mode == GMode::Rigid { add(&mut nz, o + 2, a * rx / g.r_eff); }
                                 if g.ay != 0.0 { add(&mut nz, si_u, a * g.ay); }
                             }
@@ -568,6 +627,7 @@ struct Pair { i: usize, j: usize, phi: f64, d: f64, lam: [f64; 8], face: usize }
 struct Prob {
     n: usize,
     pairs: Vec<Pair>,
+    active_sq: Vec<usize>, // squares participating in pairs or wall checks (for --groups / --freeze)
     wlam: Vec<f64>, // 16 per square: corner k, wall w (x>=0, x<=s, y>=0, y<=s)
     mu: f64,
     fix_s: bool, // fixed side: pure overlap penalty, no s objective, d/ds = 0
@@ -577,7 +637,7 @@ struct Prob {
 /// Per-thread buffers of Prob::eval (perf 11-14): angles, their sines / cosines, separator angles and theirs, and the
 /// 4 corners (ox, oy, oxa, oya) of every square; resized per evaluation, never shrunk.
 #[derive(Default)]
-struct Scratch { th: Vec<f64>, so: Vec<f64>, co: Vec<f64>, ph: Vec<f64>, pso: Vec<f64>, pco: Vec<f64>, cor: Vec<[f64; 16]>, x: Vec<f64>, gx: Vec<f64> }
+struct Scratch { th: Vec<f64>, so: Vec<f64>, co: Vec<f64>, ph: Vec<f64>, pso: Vec<f64>, pco: Vec<f64>, cor: Vec<[f64; 16]>, x: Vec<f64>, gx: Vec<f64>, gpose: Vec<(f64, f64, f64, f64, f64)> }
 thread_local! { static EVAL_SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default()); }
 
 #[inline]
@@ -637,26 +697,28 @@ impl Prob {
         gu.fill(0.0);
         let mut f = if self.fix_s { 0.0 } else { s };
         let mut gs = if self.fix_s { 0.0 } else { 1.0 };
-        let Scratch { th, so, co, ph, pso, pco, cor, x, gx } = sc;
+        let Scratch { th, so, co, ph, pso, pco, cor, x, gx, gpose } = sc;
         x.resize(3 * n, 0.0);
-        gr.expand_x(u, x);
         gx.resize(3 * n, 0.0);
-        gx.fill(0.0);
+        let act: &[usize] = &self.active_sq;
+        let na = act.len();
+        gr.expand_active(u, x, act, gpose);
+        for &i in act { gx[3 * i] = 0.0; gx[3 * i + 1] = 0.0; gx[3 * i + 2] = 0.0; }
         let fsc = fast_sc();
         let np = self.pairs.len();
-        th.clear(); th.extend((0..n).map(|i| x[3 * i + 2]));
-        so.resize(n, 0.0); co.resize(n, 0.0);
+        th.clear(); th.extend(act.iter().map(|&i| x[3 * i + 2]));
+        so.resize(na, 0.0); co.resize(na, 0.0);
         if fsc {
             sincos_batch(th, so, co);
             ph.clear(); ph.extend((0..np).map(|pk| u[ou + 2 * pk]));
             pso.resize(np, 0.0); pco.resize(np, 0.0);
             sincos_batch(ph, pso, pco);
         } else {
-            for i in 0..n { let t = th[i]; co[i] = t.cos(); so[i] = t.sin(); }
+            for idx in 0..na { let t = th[idx]; co[idx] = t.cos(); so[idx] = t.sin(); }
         }
         cor.resize(n, [0.0; 16]);
-        for i in 0..n {
-            let (c, sn) = (co[i], so[i]);
+        for (idx, &i) in act.iter().enumerate() {
+            let (c, sn) = (co[idx], so[idx]);
             let ci = &mut cor[i];
             for k in 0..4 {
                 let (ox, oy) = corner_off(c, sn, k);
@@ -666,7 +728,7 @@ impl Prob {
         let (r, wx, wy) = (rnd(), s + rdx(), s + rdy());
         let wskip = wall_skip();
         let wm = H * SQRT2 * (1.0 + 1e-12);
-        for i in 0..n {
+        for &i in act {
             let (xi, yi) = (x[3 * i], x[3 * i + 1]);
             if wskip && xi - wm > r && xi + wm < wx - r && yi - wm > r && yi + wm < wy - r && self.wlam[16 * i..16 * i + 16].iter().all(|&l| l == 0.0) { continue; }
             let ci = &cor[i];
@@ -728,7 +790,7 @@ impl Prob {
             gu[ou + 2 * pk] = gphi;
             gu[ou + 2 * pk + 1] = gd;
         }
-        gr.project_grad(u, x, gx, gs, gu, self.fix_s);
+        gr.project_grad_active(x, gx, gs, gu, self.fix_s, act, gpose);
         f
     }
     /// Per-square (w, h, da/db, index of b in v or usize::MAX).
@@ -761,35 +823,58 @@ impl Prob {
         let fsc = fast_sc();
         let np = self.pairs.len();
         let o = 3 * n + 1;
+        let fzg = FROZEN.read().unwrap();          // = frozen_mask(n), without the clone
+        let fz: &[bool] = if fzg.len() == n && fzg.iter().any(|&b| b) { &fzg[..] } else { &[] };
         let Scratch { th, so, co, ph, pso, pco, cor, .. } = sc;
-        th.clear(); th.extend((0..n).map(|i| v[3 * i + 2]));
-        so.resize(n, 0.0); co.resize(n, 0.0);
-        if fsc {
-            // vectorised sincos of every angle in two batches (<= 2 ulp vs libm), default since 10-13 (PACKER "Q11"); FQ_FASTSC=0 = libm
-            sincos_batch(th, so, co);
-            ph.clear(); ph.extend((0..np).map(|pk| v[o + 2 * pk]));
-            pso.resize(np, 0.0); pco.resize(np, 0.0);
-            sincos_batch(ph, pso, pco);
-        } else {
-            for i in 0..n { let t = th[i]; co[i] = t.cos(); so[i] = t.sin(); }
-        }
-        // per-square shape (w, h, da/db, index of b in v): rigid squares (the common case) need no vector
         let soft = self.b.len() == n && soft_eps() != 0.0;
         let shv = if soft { self.shapes(v) } else { Vec::new() };
         let sh = |i: usize| if soft { shv[i] } else { (1.0, 1.0, 0.0, usize::MAX) };
-        // the 4 corners of every square, once: corner_wh(c, s, k, w, h) = (ox, oy, oxa, oya) at cor[i][4k..4k + 4]
         cor.resize(n, [0.0; 16]);
-        for i in 0..n {
-            let (c, sn) = (co[i], so[i]);
-            let (wi, hi, _, _) = sh(i);
-            let ci = &mut cor[i];
-            for k in 0..4 {
-                let (ox, oy, oxa, oya) = corner_wh(c, sn, k, wi, hi);
-                ci[4 * k] = ox; ci[4 * k + 1] = oy; ci[4 * k + 2] = oxa; ci[4 * k + 3] = oya;
+        if !fz.is_empty() && !soft && !self.active_sq.is_empty() {
+            // Skip sincos + corners for frozen squares that appear in zero pairs (exact, bit-identical)
+            let act = &self.active_sq;
+            let na = act.len();
+            th.clear(); th.extend(act.iter().map(|&i| v[3 * i + 2]));
+            so.resize(na, 0.0); co.resize(na, 0.0);
+            if fsc {
+                sincos_batch(th, so, co);
+                ph.clear(); ph.extend((0..np).map(|pk| v[o + 2 * pk]));
+                pso.resize(np, 0.0); pco.resize(np, 0.0);
+                sincos_batch(ph, pso, pco);
+            } else {
+                for idx in 0..na { let t = th[idx]; co[idx] = t.cos(); so[idx] = t.sin(); }
+            }
+            for (idx, &i) in act.iter().enumerate() {
+                let (c, sn) = (co[idx], so[idx]);
+                let ci = &mut cor[i];
+                for k in 0..4 {
+                    let (ox, oy) = corner_off(c, sn, k);
+                    ci[4 * k] = ox; ci[4 * k + 1] = oy;
+                }
+            }
+        } else {
+            th.clear(); th.extend((0..n).map(|i| v[3 * i + 2]));
+            so.resize(n, 0.0); co.resize(n, 0.0);
+            if fsc {
+                // vectorised sincos of every angle in two batches (<= 2 ulp vs libm), default since 10-13 (PACKER "Q11"); FQ_FASTSC=0 = libm
+                sincos_batch(th, so, co);
+                ph.clear(); ph.extend((0..np).map(|pk| v[o + 2 * pk]));
+                pso.resize(np, 0.0); pco.resize(np, 0.0);
+                sincos_batch(ph, pso, pco);
+            } else {
+                for i in 0..n { let t = th[i]; co[i] = t.cos(); so[i] = t.sin(); }
+            }
+            // the 4 corners of every square, once: corner_wh(c, s, k, w, h) = (ox, oy, oxa, oya) at cor[i][4k..4k + 4]
+            for i in 0..n {
+                let (c, sn) = (co[i], so[i]);
+                let (wi, hi, _, _) = sh(i);
+                let ci = &mut cor[i];
+                for k in 0..4 {
+                    let (ox, oy, oxa, oya) = corner_wh(c, sn, k, wi, hi);
+                    ci[4 * k] = ox; ci[4 * k + 1] = oy; ci[4 * k + 2] = oxa; ci[4 * k + 3] = oya;
+                }
             }
         }
-        let fzg = FROZEN.read().unwrap();          // = frozen_mask(n), without the clone
-        let fz: &[bool] = if fzg.len() == n && fzg.iter().any(|&b| b) { &fzg[..] } else { &[] };
         // container / rounding knobs read once per evaluation (same values as per corner; perf 10-13, bit-identical)
         let (r, wx, wy) = (rnd(), s + rdx(), s + rdy());
         // walls.  A square whose circumscribed circle clears all four walls with zero multipliers contributes only -0.0
@@ -951,6 +1036,26 @@ impl Prob {
                 let (phi, d) = init_sep(x[3 * i], x[3 * i + 1], x[3 * i + 2], x[3 * j], x[3 * j + 1], x[3 * j + 2]);
                 self.pairs.push(Pair { i, j, phi, d, lam: [0.0; 8], face: 99 });
             }
+        }
+        // Build active_sq: squares needed by eval_u (--groups) or eval (--freeze)
+        self.active_sq.clear();
+        if let Some(g) = gr {
+            let mut need = vec![false; n];
+            for &i in &g.free { need[i] = true; }
+            for p in &self.pairs { need[p.i] = true; need[p.j] = true; }
+            for grp in &g.groups {
+                for (k, &i) in grp.members.iter().enumerate() {
+                    if grp.wall_cand[k] || self.wlam[16 * i..16 * i + 16].iter().any(|&l| l != 0.0) {
+                        need[i] = true;
+                    }
+                }
+            }
+            for i in 0..n { if need[i] { self.active_sq.push(i); } }
+        } else if !fz.is_empty() {
+            let mut need = vec![false; n];
+            for i in 0..n { if !fz[i] { need[i] = true; } }
+            for p in &self.pairs { need[p.i] = true; need[p.j] = true; }
+            for i in 0..n { if need[i] { self.active_sq.push(i); } }
         }
     }
 }
@@ -2208,7 +2313,7 @@ fn relax_fixed_tol(p: &mut Prob, s: f64, x0: &[f64], skin: f64, maxit: usize, gt
 fn shrink(s0: f64, x0: &[f64], d0: f64, dmin: f64, vtol: f64, verbose: bool, hops: usize, sig: f64, hk: usize, seed: u64) -> (f64, Vec<f64>, usize, usize) {
     let mut rng = Rng::new(seed);
     let n = x0.len() / 3;
-    let mut p = Prob { n, pairs: Vec::new(), wlam: vec![0.0; 16 * n], mu: 1.0, fix_s: true, b: Vec::new() };
+    let mut p = Prob { n, pairs: Vec::new(), active_sq: Vec::new(), wlam: vec![0.0; 16 * n], mu: 1.0, fix_s: true, b: Vec::new() };
     let fz = frozen_mask(n);
     let fr = |i: usize| !fz.is_empty() && fz[i];
     let scale = |x: &[f64], s: f64, f: f64| -> Vec<f64> {
@@ -2264,7 +2369,7 @@ fn shrink(s0: f64, x0: &[f64], d0: f64, dmin: f64, vtol: f64, verbose: bool, hop
 
 fn quench(s0: f64, x0: &[f64], o: &QOpt) -> (f64, Vec<f64>, usize, usize, f64, Prob) {
     let n = x0.len() / 3;
-    let mut p = Prob { n, pairs: Vec::new(), wlam: vec![0.0; 16 * n], mu: o.mu0, fix_s: false,
+    let mut p = Prob { n, pairs: Vec::new(), active_sq: Vec::new(), wlam: vec![0.0; 16 * n], mu: o.mu0, fix_s: false,
                        b: if soft_eps() > 0.0 { vec![0.0; n] } else { Vec::new() } };
     let cut = SQRT2 + o.skin;
     let mut x = x0.to_vec();
@@ -2464,6 +2569,10 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
         let x_in = x.clone();
         set_anchor(sarg(&a, "--anchor-x"), sarg(&a, "--anchor-y"), n, s, &x);
         set_groups(sarg(&a, "--groups"), n, s, &x);
+        let grp_round_only = a.iter().any(|t| t == "--groups-round-only");
+        let groups_info = if let Some(ref g) = *GROUPS.read().unwrap() {
+            format!(", \"groups\": {}, \"free\": {}, \"ndof\": {}, \"groups_round_only\": {}", g.groups.len(), g.free.len(), g.ndof_geom, grp_round_only)
+        } else { String::new() };
         if groups_on() {
             assert!(fz.is_empty() && !anchors_on(), "--groups: cannot combine with --freeze / --anchor-x / --anchor-y");
             assert!(!a.iter().any(|t| t == "--soft-a0" || t == "--sqp" || t == "--finish" || t == "--shrink"), "--groups: not with --soft-a0 / --sqp / --finish / --shrink");
@@ -2510,7 +2619,7 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
                 for i in (0..n).filter(|&i| !fr(i)) { x[3 * i] *= sh / sa; x[3 * i + 1] *= sh / sa; }
                 anchor_pos(&mut x, sh);
             }
-            let mut p = Prob { n, pairs: Vec::new(), wlam: vec![0.0; 16 * n], mu: 1.0, fix_s: true, b: Vec::new() };
+            let mut p = Prob { n, pairs: Vec::new(), active_sq: Vec::new(), wlam: vec![0.0; 16 * n], mu: 1.0, fix_s: true, b: Vec::new() };
             let mut vlast = 0.0;
             // 10-24 (PACKER "RS1"): --round-maxit / --round-gtol = inner L-BFGS budget of each hardening step (default the
             // f64-floor 4000 / 1e-13); --round-press = side free at every step (an ALM quench at the current r, after
@@ -2544,6 +2653,7 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
             set_rnd(0.0);
             s = sh;
             round_info = format!(", \"round\": {{\"r0\": {r0}, \"s_soft\": {sa:.12}, \"s_hold\": {sh:.12}, \"viol_hard\": {vlast:.3e}, \"evals\": {nev_round}, \"press\": {press}}}");
+            if grp_round_only { *GROUPS.write().unwrap() = None; }
         }
         // Soft squares (literature/soft-squares-2026-10-12.md section 2): per-square log aspect a_i = eps tanh(b_i), area 1.
         // (A) optional compress with eps0 (side free); (B) hold the box at hold-f x that side; (C) eps -> 0 in K steps of
@@ -2566,7 +2676,7 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
             let sh = sa * arg(&a, "--hold-f", 1.0);
             for i in (0..n).filter(|&i| !fr(i)) { x[3 * i] *= sh / sa; x[3 * i + 1] *= sh / sa; }
             anchor_pos(&mut x, sh);
-            let mut p = Prob { n, pairs: Vec::new(), wlam: vec![0.0; 16 * n], mu: 1.0, fix_s: true, b };
+            let mut p = Prob { n, pairs: Vec::new(), active_sq: Vec::new(), wlam: vec![0.0; 16 * n], mu: 1.0, fix_s: true, b };
             let mut vlast = 0.0;
             for k in 1..=ksteps {
                 let e = e0 * (1.0 - k as f64 / ksteps as f64).max(0.0).powf(pw);
@@ -2596,12 +2706,12 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
         let o = alm_opt(&a, false);
         let (mut sq, mut xq, nev, outer, viol, mut prob) = if a.iter().any(|t| t == "--no-alm") || stopped() {
             // already (nearly) feasible: polish directly
-            (s1, x.clone(), 0, 0, 0.0, Prob { n, pairs: Vec::new(), wlam: vec![0.0; 16 * n], mu: 1.0, fix_s: false, b: Vec::new() })
+            (s1, x.clone(), 0, 0, 0.0, Prob { n, pairs: Vec::new(), active_sq: Vec::new(), wlam: vec![0.0; 16 * n], mu: 1.0, fix_s: false, b: Vec::new() })
         } else if a.iter().any(|t| t == "--shrink") {
             let (ss, xs, ne, st) = shrink(s1, &x, arg(&a, "--d0", 2e-3), arg(&a, "--dmin", 1e-6), arg(&a, "--vtol", 1e-10), o.verbose,
                                           arg(&a, "--hops", 0usize), arg(&a, "--hop-sigma", 0.02), arg(&a, "--hop-k", 3usize), arg(&a, "--seed", 1u64));
             if o.verbose { eprintln!("shrink: s {ss:.10} evals {ne} steps {st}"); }
-            (ss, xs, ne, st, 0.0, Prob { n, pairs: Vec::new(), wlam: vec![0.0; 16 * n], mu: 1.0, fix_s: false, b: Vec::new() })
+            (ss, xs, ne, st, 0.0, Prob { n, pairs: Vec::new(), active_sq: Vec::new(), wlam: vec![0.0; 16 * n], mu: 1.0, fix_s: false, b: Vec::new() })
         } else { quench(s1, &x, &o) };
         anchor_pos(&mut xq, sq);
         let t_alm = t0.elapsed().as_secs_f64();
@@ -2628,9 +2738,6 @@ fn run_quench(a: &[String], s: f64, mut x: Vec<f64>) -> (String, f64, Vec<f64>) 
             let d = (0..n).filter(|&i| fz[i]).map(|i| (xq[3 * i] - xr[3 * i]).abs().max((xq[3 * i + 1] - xr[3 * i + 1]).abs()).max(H * SQRT2 * (xq[3 * i + 2] - xr[3 * i + 2]).abs())).fold(0.0f64, f64::max);
             format!(", \"frozen\": {}, \"frozen_dmax\": {:.3e}", fz.iter().filter(|&&b| b).count(), d)
         };
-        let groups_info = if let Some(ref g) = *GROUPS.read().unwrap() {
-            format!(", \"groups\": {}, \"free\": {}, \"ndof\": {}", g.groups.len(), g.free.len(), g.ndof_geom)
-        } else { String::new() };
         let json = format!("{{\"s\": {:.15}, \"s_alm\": {:.15}, \"viol\": {:.2e}, \"evals\": {}, \"outer\": {}, \"slp_it\": {}, \"slp_r\": {:.1e}, \"flips\": {}, \"min_gap\": {:.2e}, \"min_wall\": {:.2e}, \"sec\": {:.3}, \"s_coarse\": {:.15}, \"t_alm\": {:.3}, \"s_alm0\": {:.15}, \"trace\": [{}], \"fp\": \"{:016x}\", \"ncontacts\": {}{}{}}}",
                  sr, sq, viol, nev, outer, pit, pr, flips, mg, mw, t0.elapsed().as_secs_f64(), s_coarse, t_alm, s_alm0, trace.iter().map(|q| format!("[{},{:.4},{:.15},{},{:.3e},{:.3e},{},{}]", q.0, q.1, q.2, q.3, q.4, q.5, q.6, q.7)).collect::<Vec<_>>().join(","), fp, ncont, format!(", \"fin\": [{}]", FIN_LOG.lock().unwrap().iter().map(|q| format!("\"{q}\"")).collect::<Vec<_>>().join(",")) + &if a.iter().any(|t| t == "--ident") { format!(", \"fps\": [{}]", IDENT_FPS.lock().unwrap().iter().map(|h| format!("\"{:016x}\"", h)).collect::<Vec<_>>().join(",")) } else { String::new() }, round_info + &soft_info + &frozen_info + &groups_info);
         let tr = TRAJ.lock().unwrap();
@@ -2727,7 +2834,7 @@ fn main() {
             let se: f64 = arg(&a, "--soft-a0", 0.0);
             set_soft(se);
             set_groups(sarg(&a, "--groups"), n, s, &x);
-            let mut p = Prob { n, pairs: Vec::new(), wlam: (0..16 * n).map(|_| r.f()).collect(), mu: 37.0, fix_s: false,
+            let mut p = Prob { n, pairs: Vec::new(), active_sq: Vec::new(), wlam: (0..16 * n).map(|_| r.f()).collect(), mu: 37.0, fix_s: false,
                                b: if se > 0.0 { (0..n).map(|_| r.gauss()).collect() } else { Vec::new() } };
             p.rebuild(&x, SQRT2 + 0.4);
             for pr in p.pairs.iter_mut() { for l in pr.lam.iter_mut() { *l = r.f(); } pr.phi += 0.1 * r.gauss(); pr.d += 0.05 * r.gauss(); }

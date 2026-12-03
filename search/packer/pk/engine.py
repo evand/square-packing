@@ -88,6 +88,7 @@ class QOpt:
     anchor_x: str | None = None      # frozen squares whose x follows the right wall (same syntax; 11-08)
     anchor_y: str | None = None      # frozen squares whose y follows the top wall (11-08)
     groups: str | None = None        # reduced-DOF groups: "rigid:0-99;trans:100-150" or "@path"
+    groups_round_only: bool = False  # release --groups after --round-r0 pre-stage (full-DOF final quench + SLP)
     # 11-09 ALM convergence knobs (fq alm_opt; None / False = the plain quench, bit for bit)
     alm_exit_mu: float | None = None     # early exit needs mu >= this (fq 1e3, above the default mu_max 1e2)
     alm_gtol_c: float | None = None      # inner tolerance max(gtol_min, c / sqrt(mu)) (fq 1e-2, 1e-11)
