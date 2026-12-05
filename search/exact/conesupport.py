@@ -17,8 +17,16 @@ from scipy.optimize import linprog, nnls
 from mpmath import mpf
 
 
-def _lp(B, R, opened, rng=None):
-    """max sum t over rows R of B y >= t (others in `opened`: B y >= 0), |y| <= 1, 0 <= t <= 1.  Returns t or None."""
+LP_TIME = 60.0                  # seconds per HiGHS call (12-05: one never returned; see _lp)
+CONE_TIME = 900.0               # seconds for cone_support in all
+
+
+def _lp(B, R, opened, rng=None, deadline=None):
+    """max sum t over rows R of B y >= t (others in `opened`: B y >= 0), |y| <= 1, 0 <= t <= 1.  Returns t or None.
+    12-05: each HiGHS call has a time limit (LP_TIME, and what is left before `deadline`); a call stopped by it counts
+    as failed and the next method is tried.  On s(229)'s second active-set pass HiGHS simplex (with or without presolve)
+    and IPM with presolve ran for hours on this LP (optimum 0: nothing opens); IPM without presolve solved it at once."""
+    import time
     n = B.shape[1]; k = len(R)
     rows_t = B[R]; rows_0 = B[opened] if len(opened) else np.zeros((0, n))
     w = np.ones(k) if rng is None else rng.uniform(0.5, 1.0, k)
@@ -27,16 +35,22 @@ def _lp(B, R, opened, rng=None):
     tol = {'primal_feasibility_tolerance': 1e-10, 'dual_feasibility_tolerance': 1e-10}
     for meth, extra in (('highs', {}), ('highs-ds', {}), ('highs-ipm', {}), ('highs-ds', {'presolve': False}),
                         ('highs-ipm', {'presolve': False})):       # HiGHS 1.8 postsolve sometimes ends 'Unknown'
+        tl = LP_TIME if deadline is None else min(LP_TIME, deadline - time.time())
+        if tl <= 0:
+            return None
         r = linprog(np.r_[np.zeros(n), -w], A_ub=A_ub, b_ub=b_ub, bounds=[(-1, 1)] * n + [(0, 1)] * k, method=meth,
-                    options=dict(tol, **extra))
-        if r.x is not None:
+                    options=dict(tol, time_limit=tl, **extra))
+        if r.x is not None and r.status != 1:                      # status 1: iteration / time limit
             return r.x[n:]
     return None
 
 
-def cone_support(JV, seed, open_tol=1e-9):
+def cone_support(JV, seed, open_tol=1e-9, budget=None):
     """JV: closed contacts x variables, S column last; seed: mask of rows known to be implicit equalities (positive exact
-    multiplier).  Returns (E mask, min opening of opened rows) or (None, msg)."""
+    multiplier).  Returns (E mask, min opening of opened rows) or (None, msg).  budget: seconds (CONE_TIME); when the
+    LPs run out of it, (None, msg), and the caller falls back to the seed (conservative)."""
+    import time
+    deadline = time.time() + (CONE_TIME if budget is None else budget)
     K, m = JV.shape
     Jd = JV[:, :-1].copy(); Jd[np.abs(Jd) < 1e-13] = 0.0
     tries = [np.asarray(seed, bool)]
@@ -50,13 +64,15 @@ def cone_support(JV, seed, open_tol=1e-9):
         for it in range(50):
             if not undecided:
                 break
-            t = _lp(B, undecided, opened, rng)
+            if time.time() > deadline:
+                return None, 'cone LP time limit'
+            t = _lp(B, undecided, opened, rng, deadline)
             if t is None and rng is None:
-                rng = np.random.default_rng(it); t = _lp(B, undecided, opened, rng)
+                rng = np.random.default_rng(it); t = _lp(B, undecided, opened, rng, deadline)
             if t is None:                                  # last resort: one small LP per undecided row
                 t = np.zeros(len(undecided))
                 for q, k in enumerate(undecided):
-                    tq = _lp(B, [k], opened + [j for j in undecided if j != k])
+                    tq = _lp(B, [k], opened + [j for j in undecided if j != k], deadline=deadline)
                     if tq is None:
                         ok = False; break
                     t[q] = tq[0]

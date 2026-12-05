@@ -234,6 +234,76 @@ def compare(ours_work, prior_work):
         verdict=verdict)
 
 
+FLOAT_SIDE = 1e-9              # compare_float: float sides closer than this are not told apart
+
+
+def compare_float(ours_work, prior_path, prior_S_cert, prior_why=None):
+    """12-05: fallback of compare() when the prior record has no exactsolve KKT certificate (only a dilation certificate
+    of its float packing, an upper bound).  No exact side, contact graph or regularized view for the prior, so no
+    'same / distinct minimum' verdict: the sides (ours exact if certified, else our certificate's bound; the prior's
+    float side and its certified bound) and the matched raw packings (all squares: no rattler sets for the prior)."""
+    from .packing import read
+    J = {}
+    if os.path.exists(os.path.join(ours_work, 'cand.json')):
+        J = json.load(open(os.path.join(ours_work, 'cand.json')))
+    exact = bool(J.get('cert_valid')) and os.path.exists(os.path.join(ours_work, 'cand.exact.txt'))
+    O = read(os.path.join(ours_work, 'cand.exact.txt' if exact else 'cand.txt'))
+    if exact:
+        s_ours, kind = J['S_exact'], 'exact point, exactsolve certificate'
+    else:
+        rows = [l.split() for l in open(os.path.join(ours_work, 'cand.cert')) if l.strip() and not l.startswith('#')]
+        from fractions import Fraction
+        s_ours, kind = repr(float(Fraction(rows[0][1]))), 'certificate upper bound (dilation)'
+    Pq = read(prior_path)
+    Oa, Pa = np.array(O.sq, float), np.array(Pq.sq, float)
+    md, k, perm, Pm = best_match(Oa, float(O.s), Pa, float(Pq.s))
+    mv, da = moves(Oa, Pm[perm])
+    gap_float = float(Pq.s) - float(s_ours[:40])
+    gap_cert = float(prior_S_cert) - float(s_ours[:40])
+    if gap_float > FLOAT_SIDE:
+        verdict = ('lower side than the prior packing (prior not certified as a KKT point: the same / distinct minimum '
+                   'test is not available)')
+    elif gap_float < -FLOAT_SIDE:
+        verdict = 'higher side than the prior packing (prior not certified as a KKT point)'
+    else:
+        verdict = 'sides agree to float precision (prior not certified as a KKT point: undecided)'
+    so = J.get('second_order', {}) if exact else {}
+    return dict(
+        kind='float (prior has no KKT certificate)',
+        ours=dict(side=s_ours, side_kind=kind, status=so.get('status'), rattlers=len(J.get('free_squares') or []) if exact else None),
+        prior=dict(side_float=repr(float(Pq.s)), S_cert=prior_S_cert, cert_kind='dilation (upper bound)',
+                   why_no_kkt=prior_why),
+        difference=dict(side_gap_float=gap_float, side_gap_cert=gap_cert, matching_distance_raw=md, symmetry=int(k),
+                        moved_gt_1e4=int((mv > MOVE).sum()), moved_gt_1e2=int((mv > 1e-2).sum()),
+                        moved_gt_1e1=int((mv > 0.1).sum()), max_move=float(mv.max()),
+                        max_angle_change=float(da.max())),
+        verdict=verdict)
+
+
+def summary_lines_float(C):
+    d, o, p = C['difference'], C['ours'], C['prior']
+    return [f"verdict ({C['kind']}): {C['verdict']}",
+            f"  sides: ours {o['side'][:22]} ({o['side_kind']}); prior float {p['side_float']}, certified <= {p['S_cert']} "
+            f"(gap {d['side_gap_float']:+.3e}); prior: no KKT certificate ({p['why_no_kkt']})",
+            f"  descriptive (raw packings, all squares): matching distance {d['matching_distance_raw']:.3g}; max move "
+            f"{d['max_move']:.3g}; {d['moved_gt_1e4']} / {d['moved_gt_1e2']} / {d['moved_gt_1e1']} squares move > 1e-4 / "
+            f"> 1e-2 / > 0.1"]
+
+
+def table_md_float(C, ours='this packing', prior='prior'):
+    o, p, d = C['ours'], C['prior'], C['difference']
+    row = lambda k, a, b: f'| {k} | {a} | {b} |'
+    return '\n'.join([
+        f'| | {ours} | {prior} |', '|---|---|---|',
+        row('side', f"{o['side'][:24]} ({o['side_kind']})", f"{p['side_float']} (float, as published)"),
+        row('certificate', 'exactsolve (exact point)' if o['side_kind'].startswith('exact') else 'dilation (upper bound)',
+            f"dilation (upper bound) S' = {p['S_cert']}"),
+        row('local optimality', o['status'] or 'unresolved', f"unresolved (no KKT certificate: {p['why_no_kkt']})"), '',
+        f"Verdict: {C['verdict']}.  Side gap {d['side_gap_float']:+.3e} (prior float side minus ours).  Geometry (raw "
+        f"packings matched over the 8 box symmetries): matching distance {d['matching_distance_raw']:.3g}, largest square "
+        f"move {d['max_move']:.3g}, {d['moved_gt_1e1']} squares move > 0.1."]) + '\n'
+
+
 def summary_lines(C):
     d, o, p = C['difference'], C['ours'], C['prior']
     c = d.get('contacts') or {}

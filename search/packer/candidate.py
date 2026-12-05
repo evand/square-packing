@@ -206,19 +206,73 @@ def solve(work, src, rounds=30, descend=True, log=print):
         log(f'    descended {d0["s_before"]:.13f} -> {d0["s_after"]:.13f}', flush=True)
     if not J or not J.get('cert_valid'):
         info['exactsolve_tail'] = (r.stdout[-2000:], r.stderr[-2000:])
-        info['why'] = (J or {}).get('why') or (J or {}).get('status')
+        info['why'] = (J or {}).get('why') or (J or {}).get('status') or (
+            (f"exact point infeasible: overlaps {J['violations'][:3]}" if J.get('violations') else 'certificate invalid')
+            if J else 'no exactsolve output')
         return None, info
     return J, info
 
 
+def kkt_point(J):
+    """True only if exactsolve found a multiplier lambda >= 0 at the exact point.  newton_converged alone says the
+    contact equations and the stationarity rows of the chosen independent subset were solved; after slack-separated pairs
+    are released (or when the f64 LPs miss tiny multipliers) the multiplier is re-checked: the mp NNLS fallback
+    (multiplier_fallback.kkt) when it ran, else the max-support equilibrium residual (exactsolve's own 1e-8 test).
+    12-05: s(261) printed 'kkt True' with multiplier_fallback.kkt False (NNLS residual 1.5e-7)."""
+    if not J.get('newton_converged'):
+        return False
+    fb = J.get('multiplier_fallback')
+    if fb is not None:
+        return bool(fb.get('kkt'))
+    eta = J.get('equilibrium_residual_exact')
+    return eta is None or eta <= 1e-8
+
+
 def optimality(J):
     so = J.get('second_order', {})
-    return dict(kkt=J.get('newton_converged'), min_lambda=J.get('lambda_A_maxmin'), status=so.get('status'),
+    return dict(kkt=kkt_point(J), newton_converged=J.get('newton_converged'),
+                released_pairs=len(J.get('released_pairs') or []),
+                min_lambda=J.get('lambda_A_maxmin'), status=so.get('status'),
                 flat_motions=so.get('n_zero'), flat_realised=so.get('zero_modes_realised'),
                 flat_residual=(so.get('zero_mode_probe') or {}).get('worst_residual'),
                 negative_eigs=so.get('n_neg'), corner_corner=J.get('n_vv_exact', J.get('n_vv')),
                 vv_milp_dS=J.get('vv_milp_dS'), rattlers=len(J.get('free_squares') or []),
                 min_pair=J.get('cert_min_pair'), min_wall=J.get('cert_min_wall'))
+
+
+def prior_dilation_fallback(work, pw, pid, why, log=print):
+    """12-05: exactsolve gives no KKT certificate for the prior record (s(229) store 2667130: contact equations
+    inconsistent; s(261) store 114: not jammed, and after descent no valid exact point).  As on the main path: a
+    dilation certificate of the prior's float packing as published (pw/input.txt; an upper bound, local minimality
+    unresolved), both checkers, then pk.distinct.compare_float (float sides and the matched raw packings; no exact side,
+    no contact graph, no regularized view) -> work/vs_prior.{json,md}, labelled as such."""
+    from pk import distinct as D
+    out = dict(cert_kind='dilation (upper bound; local minimality unresolved)')
+    cert = os.path.join(pw, 'prior_dilated.cert')
+    r = sh([sys.executable, os.path.join(HERE, 'dilate_cert.py'), os.path.join(pw, 'input.txt'), cert], cwd=HERE)
+    log('    prior: ' + (r.stdout.strip() or r.stderr.strip())[-200:])
+    if r.returncode or not os.path.exists(cert):
+        out['dilation_error'] = (r.stderr or r.stdout)[-300:]
+        return out
+    from fractions import Fraction
+    rows = [l.split() for l in open(cert) if l.strip() and not l.startswith('#')]
+    out['S_cert'] = repr(float(Fraction(rows[0][1])))
+    out['checkers'] = checkers(cert)
+    log('    prior dilation certificate: ' + ', '.join(f'{k} {"VALID" if v["ok"] else "FAILED"}'
+                                                   for k, v in out['checkers'].items()), flush=True)
+    try:
+        C = D.compare_float(work, os.path.join(pw, 'input.txt'), out['S_cert'], prior_why=why)
+    except Exception as e:
+        out['compare_error'] = repr(e)[:300]
+        log(f'    prior: float comparison failed ({e!r})'[:300])
+        return out
+    json.dump(C, open(os.path.join(work, 'vs_prior.json'), 'w'), indent=1, default=str)
+    open(os.path.join(work, 'vs_prior.md'), 'w').write(D.table_md_float(C, 'this packing', f'prior (store {pid})'))
+    for l in D.summary_lines_float(C):
+        log('    ' + l)
+    out['verdict'] = C['verdict']
+    out['difference'] = {k: v for k, v in C['difference'].items() if k != 'moved_squares'}
+    return out
 
 
 def prior_record(work, n, do_reg=True, log=print):
@@ -236,7 +290,10 @@ def prior_record(work, n, do_reg=True, log=print):
     info.pop('exactsolve_tail', None)
     res = dict(store_id=pid, s=Q.s, sources=src, **info)
     if not J:
-        log(f'    prior: no certificate ({info.get("why")})'); res['ok'] = False
+        log(f'    prior: no KKT certificate ({info.get("why")}): dilation certificate of its float packing, float-level '
+            f'comparison', flush=True)
+        res['ok'] = False
+        res.update(prior_dilation_fallback(work, pw, pid, info.get('why'), log=log))
         json.dump(res, open(os.path.join(pw, 'summary.json'), 'w'), indent=1, default=str)
         return res
     res.update(ok=True, S_exact=J['S_exact'], S_cert=J['S_cert_decimal'], checkers=checkers(os.path.join(pw, 'cand.cert')),

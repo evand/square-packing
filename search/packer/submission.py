@@ -170,6 +170,11 @@ def main():
     if os.path.exists(vp):
         from pk import distinct as D
         V = json.load(open(vp)); d = V['difference']
+    if os.path.exists(vp) and V.get('kind', '').startswith('float'):          # 12-05: prior has no KKT certificate
+        todo.append('the previous record has no KKT certificate: vs_prior is float-level only (no same / distinct '
+                    'minimum verdict); say so or certify it')
+        rel += [f"* **The previous record**: {V['verdict']}.", '', D.table_md_float(V, 'this packing', 'previous record')]
+    elif os.path.exists(vp):
         term = {'distinct minimum': 'a different local minimum: a new packing, not a refinement',
                 'same minimum': 'the same local minimum: a refinement', }.get(V['verdict'], V['verdict'] + ' (look closer before choosing a term)')
         rel.append(f"* **The previous record**: **{term}**.  Exact sides differ by {abs(d['side_gap']):.3e}; "

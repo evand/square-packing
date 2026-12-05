@@ -343,6 +343,15 @@ class KKT:
         """Choose an independent subset B of A and frozen variables so that the KKT Jacobian is nonsingular."""
         P = self.P
         self.polish(log_)
+        for _ in range(3):
+            # 12-05: rows independent at the f64 input (rank threshold 1e-9) can be dependent at the exact point
+            # (degenerate contacts): Gauss-Newton then converges linearly and stalls (s(229): 520 rows, 8.5e-7 -> 3.8e-24
+            # in 28 steps).  polish() re-chooses the independent subset at the current point (494 rows there:
+            # 5.9e-24 -> 1.4e-72 in 5 steps).  Only when the first projection stalls short of the target.
+            if self.polish_nr <= mpf(10) ** (-(mp.dps // 2)):
+                break
+            log_('  projection stalled: independent contact equations re-chosen at the current point')
+            self.polish(log_)
         if self.polish_nr > mpf(10) ** (-(mp.dps // 2)):
             raise RuntimeError('contact equations inconsistent (projection stalls): the contact set is not that of a '
                                'nearby exact configuration')
@@ -889,14 +898,20 @@ def run(path, dps=80, eps='1e-20', outdir=None, algdeg=0, tol=0, quiet=False, fo
         # corner-corner touch on its best separating line) as equations.  The certificate below is checked exactly
         # whatever the branch; second-order statements are then for that branch.
         use_vv = False
-        for tol in (1e-8, 1e-7, 1e-6):
-            cands, vv = find_contacts(P, tol, use_vv=True)
-            J, g = jacobian(P, cands)
-            lam, supp, eta = max_support(J)
-            if eta < 1e-8:
-                use_vv = True
-                atol = 0.0
-                log_(f'  equilibrium with corner-corner touches on their best separating line (tol {tol:g})')
+        # 12-05: second pass at < 1e-7, as for smooth contacts above (s(229) store 2667130: 2.4e-8 at every tol; the
+        # near side-side path below then diverged; every recorded run that reached it with atol 1e-3 failed)
+        for thr_vv in (1e-8, 1e-7):
+            for tol in (1e-8, 1e-7, 1e-6):
+                cands, vv = find_contacts(P, tol, use_vv=True)
+                J, g = jacobian(P, cands)
+                lam, supp, eta = max_support(J)
+                if eta < thr_vv:
+                    use_vv = True
+                    atol = 0.0
+                    log_(f'  equilibrium with corner-corner touches on their best separating line (tol {tol:g}'
+                         f'{", residual %.1e" % eta if thr_vv > 1e-8 else ""})')
+                    break
+            if use_vv:
                 break
         # else: "near side-side" incidences (nearly parallel touching sides whose angle has not converged in f64)
         if not use_vv:
@@ -907,7 +922,7 @@ def run(path, dps=80, eps='1e-20', outdir=None, algdeg=0, tol=0, quiet=False, fo
                 lam, supp, eta = max_support(J)
                 if eta < 1e-8:
                     break
-        if eta >= 1e-8:
+        if eta >= (1e-7 if use_vv else 1e-8):
             return not_jammed(dS, nvv, 'no equilibrium with smooth contacts (not first-order jammed).')
     else:
         use_vv = False
@@ -992,6 +1007,21 @@ def run(path, dps=80, eps='1e-20', outdir=None, algdeg=0, tol=0, quiet=False, fo
          f'({len(kk.frozen)}): max |dL/dv| = {rep["frozen_max_stationarity"]:.1e}')
     rep['S_exact'] = mpmath.nstr(P.S, dps - 15)
     log_(f'  S = {mpmath.nstr(P.S, min(dps - 15, 70))}   (input {mpmath.nstr(S_in, 17)}, shift {mpmath.nstr(P.S - S_in, 3)})')
+    # 12-05: the active-set step (pairs that overlap at the exact point become equations, run() again) used to be decided
+    # only after the full analysis below, whose multiplier / cone LPs on such an infeasible point could run for hours
+    # (s(229): cone_fallback 150 s on the first pass, a HiGHS LP that did not return on the second).  Same test, same
+    # outcome (violations with gap < -10^-(dps-15) and an invalid certificate), decided before the analysis.  And only
+    # when some violated pair is not forced yet: re-solving with the same forced set gives the same point (s(229) store
+    # 2667130: a pair overlapping by 7.5e-4 with no incidence within 1e-4 at the input, re-solved four times).
+    if depth < 4:
+        cl0 = clearances(P, Eq, vv)
+        viol0 = [r for k in cl0 for r in cl0[k] if r[0] < -mpf(10) ** (-(dps - 15))]
+        vp0 = [tuple(r[1:3]) for r in viol0 if len(r) >= 3 and all(isinstance(v, int) for v in r[1:3])]
+        if (vp0 and {tuple(sorted(p)) for p in vp0} - {tuple(sorted(p)) for p in force}
+                and not certificate(P, mpf(eps), os.path.join(outdir, name + '.cert'))[0]):
+            log_(f'  !! VIOLATIONS at the exact point: {[(mpmath.nstr(r[0], 3),) + tuple(r[1:]) for r in viol0[:10]]}')
+            log_(f'  => pairs {vp0} closed during the solve: re-solving with them as equations (active-set step {depth + 1})')
+            return run(path, dps, eps, outdir, algdeg, tol, quiet, tuple(force) + tuple(vp0), depth + 1)
 
     # contacts that are closed at the exact point but were not candidates at the input (e.g. a corner 1e-7 off its
     # side because of a noisy tilt): added to the closed set, so that the force and second-order analyses see them
@@ -1157,7 +1187,7 @@ def run(path, dps=80, eps='1e-20', outdir=None, algdeg=0, tol=0, quiet=False, fo
         json.dump(rep, fh, indent=1, default=str)
     log_(f'  done in {rep["seconds"]} s')
     vp = [tuple(r[1:3]) for r in viol if len(r) >= 3 and all(isinstance(v, int) for v in r[1:3])]
-    if vp and not ok_c and depth < 4:
+    if vp and not ok_c and depth < 4 and {tuple(sorted(p)) for p in vp} - {tuple(sorted(p)) for p in force}:
         log_(f'  => pairs {vp} closed during the solve: re-solving with them as equations (active-set step {depth + 1})')
         return run(path, dps, eps, outdir, algdeg, tol, quiet, tuple(force) + tuple(vp), depth + 1)
     return rep, P, kk
