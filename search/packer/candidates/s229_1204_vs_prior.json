@@ -1,0 +1,27 @@
+{
+ "kind": "float (prior has no KKT certificate)",
+ "ours": {
+  "side": "15.649818082209987009599372277737942295944846343859304707543594894",
+  "side_kind": "exact point, exactsolve certificate",
+  "status": "local minimum of S, strict modulo 113 exact flat motions (PD on the rest of null(J_A)); the configuration is not isolated",
+  "rattlers": 27
+ },
+ "prior": {
+  "side_float": "15.65016151387689",
+  "S_cert": "15.65016151389254",
+  "cert_kind": "dilation (upper bound)",
+  "why_no_kkt": "exact point infeasible: overlaps [[-0.0007540975480366261, 152, 216]]"
+ },
+ "difference": {
+  "side_gap_float": 0.00034343166690398164,
+  "side_gap_cert": 0.0003434316825536854,
+  "matching_distance_raw": 0.33413651388391075,
+  "symmetry": 7,
+  "moved_gt_1e4": 220,
+  "moved_gt_1e2": 105,
+  "moved_gt_1e1": 80,
+  "max_move": 1.0708412116073338,
+  "max_angle_change": 27.683888995496147
+ },
+ "verdict": "lower side than the prior packing (prior not certified as a KKT point: the same / distinct minimum test is not available)"
+}

@@ -1,0 +1,27 @@
+{
+ "kind": "float (prior has no KKT certificate)",
+ "ours": {
+  "side": "16.671025212808222243258087681212598732880098394309921055788870962",
+  "side_kind": "exact point, exactsolve certificate",
+  "status": "NOT a local minimum: no multiplier lambda >= 0 balances the load at the exact point (residual 7.9e-08); first-order descent in the corner-corner branch MILP (dS = -2.56e-06) (after releasing slack-separated pairs)",
+  "rattlers": 21
+ },
+ "prior": {
+  "side_float": "16.67877987541668",
+  "S_cert": "16.67877987543336",
+  "cert_kind": "dilation (upper bound)",
+  "why_no_kkt": "exact point infeasible: overlaps [[-5.3615269714626915e-17, 36, 149]]"
+ },
+ "difference": {
+  "side_gap_float": 0.007754662608459029,
+  "side_gap_cert": 0.007754662625139019,
+  "matching_distance_raw": 0.4586146035524708,
+  "symmetry": 5,
+  "moved_gt_1e4": 261,
+  "moved_gt_1e2": 169,
+  "moved_gt_1e1": 141,
+  "max_move": 1.1042100084456496,
+  "max_angle_change": 41.99897674728052
+ },
+ "verdict": "lower side than the prior packing (prior not certified as a KKT point: the same / distinct minimum test is not available)"
+}

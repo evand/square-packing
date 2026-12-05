@@ -1,0 +1,50 @@
+{
+ "store_id": 114,
+ "s": 16.67877987541668,
+ "sources": [
+  "pending:#432 (ry-xu)",
+  "pending:#483 (ebdeleeuw)",
+  "pending:#505 (Robert Barnett (RobertBarnettProjects))",
+  "pending:#529 (Rio Calle (riocalle))",
+  "pool:ry-xu (ry-xu)",
+  "register (ry-xu)",
+  "register (ry-xu)",
+  "register (ry-xu)",
+  "watch:ry-xu/square_packing@9535d65 (ry-xu)",
+  "later copies of the same minimum: store ids [291589, 212408]"
+ ],
+ "descent": {
+  "s_before": 16.67877987541668,
+  "vv_milp_dS": -2.2288412774945735e-05,
+  "why": "a first-order descent exists once corner-corner touches may slip along either side (an optimizer that linearises each pair on one fixed separating axis can stall here).",
+  "ok": true,
+  "s_after": 16.678779875343,
+  "rounds": 2
+ },
+ "why": "exact point infeasible: overlaps [[-5.3615269714626915e-17, 36, 149]]",
+ "ok": false,
+ "cert_kind": "dilation (upper bound; local minimality unresolved)",
+ "S_cert": "16.67877987543336",
+ "checkers": {
+  "verify_cert": {
+   "ok": true,
+   "line": "VALID: s(n) <= S"
+  },
+  "verify_cert2": {
+   "ok": true,
+   "line": "VALID: 261 closed unit squares pairwise disjoint inside the open box of side 16.678779875433360047 (549 close pairs checked)"
+  }
+ },
+ "verdict": "lower side than the prior packing (prior not certified as a KKT point: the same / distinct minimum test is not available)",
+ "difference": {
+  "side_gap_float": 0.007754662608459029,
+  "side_gap_cert": 0.007754662625139019,
+  "matching_distance_raw": 0.4586146035524708,
+  "symmetry": 5,
+  "moved_gt_1e4": 261,
+  "moved_gt_1e2": 169,
+  "moved_gt_1e1": 141,
+  "max_move": 1.1042100084456496,
+  "max_angle_change": 41.99897674728052
+ }
+}
