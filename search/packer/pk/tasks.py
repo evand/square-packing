@@ -290,7 +290,10 @@ def dispatch():
                 break
             if not pid:
                 break
-            p, uid, name, t0, _ = live.pop(pid)
+            r = live.pop(pid, None)
+            if r is None:                            # a child that is not a unit (a detached readout): reaped, nothing
+                continue                             # to record (12-04: this was a KeyError that killed the dispatcher)
+            p, uid, name, t0, _ = r
             p.returncode = os.waitstatus_to_exitcode(status)
             _finish(db, uid, name, p.returncode, ru.ru_utime + ru.ru_stime, now - t0)
         if now - last_sample >= 1.0:
