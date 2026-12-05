@@ -335,10 +335,12 @@ def add(db, spec, top_up=False):
     ts = lambda x: datetime.datetime.fromisoformat(x[:19]).timestamp()
     st = store_ro()
     try:
+        from .store import target_claims_sql
+        _tc = target_claims_sql('source', st)      # known sides: register and issue claims, not sides-only lists
         known, since = {}, {}
         for n in row_ns(set(cfg['ns']) | set(parent_ns(cfg))):
             r = st.execute(f'SELECT s, added FROM packing WHERE n=? AND {FEAS} ORDER BY s LIMIT 1', (n,)).fetchone()
-            f = st.execute('SELECT MIN(s) FROM frontier WHERE n=?', (n,)).fetchone()[0]
+            f = st.execute(f'SELECT MIN(s) FROM frontier WHERE n=? AND {_tc}', (n,)).fetchone()[0]
             v = min(x for x in (r[0] if r else None, f, float(kgrid(n))) if x is not None)
             known[n] = v
             if r:

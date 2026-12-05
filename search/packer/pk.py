@@ -40,6 +40,10 @@ copying coordinates.  Store: runs/store.sqlite (env PK_STORE overrides).
                                            pk.py try --report X (pk/lab.py)
   pk.py stages [KIND] [--status lab] [--md]   stage registry with status, evidence, declared facts and move-log use
   pk.py stages --follow X | --precede X | --slot X | --check CHAIN [--dn D]   where a stage can go (declared facts)
+  pk.py sources [--counts] [--check SOURCE...]   the source registry: which sighting sources are public (pk/store.py);
+                                           without the table, the fallback constants
+  pk.py sources --migrate [--apply]        create the registry + claimed-date column, seed the generic rows (dry run)
+  pk.py sources --set NAME --public 0|1 [--prefix] [--kind K --label L --url U --finder F --note T]   one row
   pk.py ingest [--apply] [--since ISO] [--no-fresh | --fresh-later];  pk.py ingest --fresh-pending   sync-register + watch --apply + fresh.py since
                                            the last ingest -> near-miss queue (pk/ingest.py; dry run without --apply)
 """
@@ -172,6 +176,15 @@ def main():
                    help='store outputs below the parent (better) or within --window of the best at n (window)')
     p.add_argument('--requires', help='parent filter: cached features, comma separated (pk/features.py)')
     p.add_argument('--asof', help='reference bests from store rows added before this ISO time (replay a past win)')
+    p = sp.add_parser('sources', help='source registry: which sighting sources are public (pk/store.py)')
+    p.add_argument('--counts', action='store_true', help='sightings and distinct sources per row (a scan, a few s)')
+    p.add_argument('--check', nargs='+', help='the row that decides each given source name')
+    p.add_argument('--all', action='store_true', help='also exact rows that repeat their parent row')
+    p.add_argument('--migrate', action='store_true'); p.add_argument('--apply', action='store_true')
+    p.add_argument('--set', metavar='NAME'); p.add_argument('--public', type=int, choices=(0, 1))
+    p.add_argument('--prefix', action='store_true')
+    for k in ('kind', 'label', 'url', 'finder', 'note'):
+        p.add_argument(f'--{k}')
     p = sp.add_parser('ingest'); p.add_argument('--apply', action='store_true'); p.add_argument('--since')
     p.add_argument('--no-fresh', action='store_true')
     p.add_argument('--fresh-later', action='store_true', help='syncs now, fresh pass deferred (pk/ingest.py)')
@@ -187,6 +200,9 @@ def main():
             for r in a.runs:
                 print(r, archive.restore(r), 'files restored')
         return
+    if a.cmd == 'sources':                                      # read-only unless --apply / --set
+        from pk.store import sources_cli
+        return sources_cli(spath, a)
     if a.cmd == 'nearmiss' and a.action == 'list':            # read-only: safe while a run writes the store
         from pk import nearmiss
         nearmiss.print_list(nearmiss.ro_db(spath), nearmiss.frontier_fn(spath), a)

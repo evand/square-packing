@@ -37,7 +37,7 @@ TILT = 1e-6                     # degrees: below = axis-parallel
 ROUND = 4                       # tilt angles grouped at 1e-4 degrees
 R = 0.5 * math.sqrt(2)          # corner radius of a unit square
 from .store import public_sql
-PUBLIC = public_sql('g')                          # 10-17: the store's one definition
+PUBLIC = public_sql('g')                          # 10-17: the store's one definition (12-05: prior_packing reads its store's)
 OURS = "(g.finder = 'ours' OR g.finder LIKE '%(evand)%' OR g.finder = 'evand')"
 
 
@@ -53,6 +53,7 @@ def prior_packing(n, path=None, exclude_s=None):
     exclude_s: skip packings within SAME_SIDE of this side (e.g. when ours was already posted and synced)."""
     from .store import Store, DEFAULT
     db = sqlite3.connect(f'file:{path or DEFAULT}?mode=ro', uri=True)
+    PUBLIC = public_sql('g', db)
     q = (f"SELECT p.id, p.s FROM packing p WHERE p.n=? AND p.status != 'infeasible' AND (p.pen IS NULL OR p.pen <= 1e-9) "
          f"AND EXISTS (SELECT 1 FROM sighting g WHERE g.packing = p.id AND ({PUBLIC}) AND NOT {OURS}) ORDER BY p.s LIMIT 20")
     rows = db.execute(q, (n,)).fetchall()

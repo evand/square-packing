@@ -41,7 +41,7 @@ def new_packings(since=None, ids=None, nmin=10):
         q = f"SELECT id, n, s FROM packing WHERE id IN ({','.join('?' * len(ids))})"
         rows = [(r['id'], r['n'], r['s'], 'ids') for r in db.execute(q, list(ids))]
     else:
-        pub = public_sql('g')
+        pub = public_sql('g', db)
         rows = db.execute(f"""SELECT p.id, p.n, p.s, min(g.added) AS first, group_concat(DISTINCT g.source) AS src
             FROM packing p JOIN sighting g ON g.packing = p.id
             WHERE p.status != 'infeasible' AND (p.pen IS NULL OR p.pen <= 1e-9) AND ({pub})

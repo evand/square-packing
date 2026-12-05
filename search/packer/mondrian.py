@@ -212,10 +212,11 @@ def t1_counts(W, H, m, s):
 
 
 def frontier_best():
-    from pk.store import Store
+    from pk.store import Store, target_claims_sql
     st = Store()
     out = {}
-    for r in st.db.execute('SELECT f.n, f.s, f.finder, p.s AS ps FROM frontier f LEFT JOIN packing p ON p.id=f.packing'):
+    for r in st.db.execute('SELECT f.n, f.s, f.finder, p.s AS ps FROM frontier f LEFT JOIN packing p ON p.id=f.packing '
+                           f'WHERE {target_claims_sql("f.source", st.db)}'):
         v = min(r['s'], r['ps']) if r['ps'] is not None else r['s']
         if r['n'] not in out or v < out[r['n']][0]:
             out[r['n']] = (v, r['finder'])

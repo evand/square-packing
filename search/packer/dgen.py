@@ -126,7 +126,8 @@ def run(a):
 
 def frontier(st, n):
     """the register / claims frontier at n; where it has no row, min(k, the best feasible line-free store packing)"""
-    F = st.db.execute('SELECT min(s) FROM frontier WHERE n=?', (n,)).fetchone()[0]
+    from pk.store import target_claims_sql
+    F = st.db.execute(f'SELECT min(s) FROM frontier WHERE n=? AND {target_claims_sql("source", st.db)}', (n,)).fetchone()[0]
     if F is None:
         import math
         b = st.db.execute("SELECT min(s) FROM packing WHERE n=? AND status != 'infeasible' AND (grid = 0 OR grid IS NULL)",

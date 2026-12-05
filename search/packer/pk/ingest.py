@@ -57,7 +57,7 @@ def plan(since, out, fresh=True, nmax=324, store=None):
 def new_since(db, since):
     """rows (id, n, s, first public sighting) first seen publicly at or after since (fresh.new_packings, read-only)"""
     from .store import public_sql
-    pub = public_sql('g')
+    pub = public_sql('g', db)
     return db.execute(f"""SELECT p.id, p.n, p.s, min(g.added) AS first FROM packing p JOIN sighting g ON g.packing = p.id
         WHERE p.status != 'infeasible' AND ({pub}) GROUP BY p.id HAVING first >= ? ORDER BY p.n""", (since,)).fetchall()
 

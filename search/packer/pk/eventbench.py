@@ -139,8 +139,8 @@ def store_match(n, s, tol=MATCH):
 
 
 PUBLIC = False      # set_public(True): only what others can see (posted packings / claims); ours unposted left out
-from .store import public_sql
-_PUB_SRC = public_sql('g')   # 10-17: the store's one definition (adds watch:, drops pool:ours)
+from .store import public_sql, target_claims_sql
+# 10-17: the store's one definition (adds watch:, drops pool:ours); 12-05: read per call from the store's registry
 
 
 EXCLUDE = ()        # sighting sources left out in public mode (e.g. 'pending:#584' to replay a pass before we posted)
@@ -173,12 +173,12 @@ def store_frontier(n):
     if PUBLIC:
         ex = ''.join(f" AND source != '{e}'" for e in EXCLUDE)
         gx = ''.join(f" AND g.source != '{e}'" for e in EXCLUDE)
-        r = db().execute(f"SELECT min(s) FROM frontier WHERE n=? AND source NOT LIKE 'ours%'{ex}", (n,)).fetchone()
+        r = db().execute(f"SELECT min(s) FROM frontier WHERE n=? AND source NOT LIKE 'ours%'{ex} AND {target_claims_sql('source', db())}", (n,)).fetchone()
         q = db().execute("SELECT min(p.s) FROM packing p WHERE p.n=? AND p.status!='infeasible' AND (p.pen IS NULL OR "
-                         f"p.pen<=1e-9) AND EXISTS (SELECT 1 FROM sighting g WHERE g.packing=p.id AND {_PUB_SRC}{gx})",
+                         f"p.pen<=1e-9) AND EXISTS (SELECT 1 FROM sighting g WHERE g.packing=p.id AND {public_sql('g', db())}{gx})",
                          (n,)).fetchone()
     else:
-        r = db().execute('SELECT min(s) FROM frontier WHERE n=?', (n,)).fetchone()
+        r = db().execute(f"SELECT min(s) FROM frontier WHERE n=? AND {target_claims_sql('source', db())}", (n,)).fetchone()
         q = db().execute("SELECT min(p.s) FROM packing p WHERE p.n=? AND p.status!='infeasible' AND (p.pen IS NULL OR p.pen<=1e-9)"
                          + (f" AND EXISTS (SELECT 1 FROM sighting g WHERE g.packing=p.id{_runs_sql('g.source')})" if RUNS_OUT else ''),
                          (n,)).fetchone()

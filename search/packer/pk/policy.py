@@ -92,7 +92,7 @@ def protected_ids(st, cfg):
     protected tags."""
     from .store import public_sql
     P = set()
-    q = [f'SELECT DISTINCT g.packing FROM sighting g WHERE {public_sql("g")}',
+    q = [f'SELECT DISTINCT g.packing FROM sighting g WHERE {public_sql("g", st.db)}',
          f"SELECT id FROM packing WHERE status IN ({','.join('?' * len(PROTECT_STATUS))}) OR s_exact IS NOT NULL",
          'SELECT packing FROM nearmiss', 'SELECT packing FROM frontier WHERE packing IS NOT NULL']
     for i, sql in enumerate(q):

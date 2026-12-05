@@ -4,7 +4,9 @@ sqlite file, deduplicated up to box symmetry, with provenance (sightings), statu
 Tables
   packing(id, hash UNIQUE, n, s, s_str, coords BLOB f64 (n,3), status, s_exact, fp, ntilted, grid, pen, parent, tags, added)
   sighting(packing, source, finder, ref, kind, added)   -- where a packing was seen (many per packing)
-  frontier(n, s, s_str, finder, source, ref, pending, updated)  -- best known per n, one row per (n, source)
+  frontier(n, s, s_str, finder, source, ref, pending, updated[, claimed])  -- the CLAIMS table, one row per (n, source)
+  source(name, prefix, public, kind, label, url, finder, note, added, updated)  -- 12-05: which sighting sources are
+                                           public (registry below; created only by `pk.py sources --migrate --apply`)
   basin(n, key, cls, S, status, added)  -- exactsolve verdict per screened f64 side key (f'{s:.9f}'): a lookup cache,
                                            not a minimum (pk/identity.py)
   minimum(n, key, S, cls, status, src, pid, added, updated)  -- one row per exact minimum (10-11): key = identity.min_key(S)
@@ -91,18 +93,255 @@ CREATE TABLE IF NOT EXISTS frontier (
 # Sighting sources that mean "someone published this packing" (10-17: the one definition; fresh, nearmiss, ingest,
 # eventbench and distinct used to carry their own copies, eventbench's without watch:, and every one let pool:ours, our
 # own seed pool, count as public).
+# 12-05: the definition lives in the store's `source` table (the registry below) once `pk.py sources --migrate --apply`
+# has created it; PUBLIC / PRIVATE are the fallback while the table is absent (and the generic seed rows).
 PUBLIC = ('register', 'pending:', 'kingbird', 'pool:', 'watch:')
 PRIVATE = ('pool:ours',)
 
+# ---------- source registry (12-05) ----------
+# One row per source prefix (prefix=1: every source starting with `name`) or exact source (prefix=0).  The most specific
+# row that matches a sighting's source decides (an exact row, then the longest prefix); a source no row matches is
+# private.  public 0/1; kind (register, issue, catalogue, repo, seed pool, notebook, claim list, ...), label, url (on a
+# prefix row it may be a template; exact rows carry a resolved url or NULL), finder: descriptive, for credit lines and
+# listings.  Only `public` changes what the code computes.
+SOURCE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS source (
+  name TEXT NOT NULL, prefix INTEGER NOT NULL, public INTEGER NOT NULL, kind TEXT, label TEXT, url TEXT, finder TEXT,
+  note TEXT, added TEXT, updated TEXT, UNIQUE(name, prefix));
+"""
+# generic seed rows: exactly today's PUBLIC / PRIVATE (the migration writes these; plugins add their own)
+SEED = [dict(name='register', prefix=1, public=1, kind='register', label='the register'),
+        dict(name='pending:', prefix=1, public=1, kind='issue', label='an open register issue (pending review)'),
+        dict(name='kingbird', prefix=1, public=1, kind='catalogue', label="Ellsworth's catalogue"),
+        dict(name='pool:', prefix=1, public=1, kind='seed pool', label='a seed pool of public packings'),
+        dict(name='watch:', prefix=1, public=1, kind='repo', label='a watched public repository'),
+        dict(name='pool:ours', prefix=0, public=0, kind='seed pool', label='our own seed pool')]
+_LEGACY = [dict(r, kind=None, label=None) for r in SEED]
+REGISTRY_TTL = 60.0              # s: a cached registry is re-validated (one tiny query) at most this often
 
-def is_public(source):
-    return source.startswith(PUBLIC) and source not in PRIVATE
+
+def _q(s):
+    return "'" + s.replace("'", "''") + "'"
 
 
-def public_sql(alias='g'):
-    """SQL condition: sighting `alias` is a public source"""
-    return ('((' + ' OR '.join(f"{alias}.source LIKE '{p}%'" for p in PUBLIC) + ')'
-            + ''.join(f" AND {alias}.source != '{x}'" for x in PRIVATE) + ')')
+def _match_sql(col, r):
+    """SQL: column `col` matches registry row r (case-sensitive; a prefix as an index-friendly range)"""
+    if not r['prefix']:
+        return f'{col} = {_q(r["name"])}'
+    if not r['name']:
+        return f'{col} IS NOT NULL'
+    hi = r['name'][:-1] + chr(ord(r['name'][-1]) + 1)
+    return f'({col} >= {_q(r["name"])} AND {col} < {_q(hi)})'
+
+
+class Sources:
+    """The registry as loaded from one store (or the fallback constants: `legacy` True)."""
+
+    def __init__(self, rows, legacy=False):
+        self.rows = [dict(r) for r in rows]
+        self.legacy = legacy
+        self.exact = {r['name']: r for r in self.rows if not r['prefix']}
+        self.prefixes = sorted((r for r in self.rows if r['prefix']), key=lambda r: -len(r['name']))
+        self._sql = {}
+
+    def lookup(self, source):
+        """the registry row that decides `source` (exact, else the longest prefix), or None"""
+        if source is None:
+            return None
+        r = self.exact.get(source)
+        if r is not None:
+            return r
+        for r in self.prefixes:
+            if source.startswith(r['name']):
+                return r
+        return None
+
+    def is_public(self, source):
+        r = self.lookup(source)
+        return bool(r and r['public'])
+
+    def _parent(self, r):
+        """the nearest less specific row that matches every source r matches (None at the top)"""
+        for q in self.prefixes:
+            if q is not r and r['name'].startswith(q['name']) and (len(q['name']) < len(r['name']) or not r['prefix']):
+                return q
+        return None
+
+    def sql(self, alias='g'):
+        """one SQL condition: sighting `alias` has a public source"""
+        if alias in self._sql:
+            return self._sql[alias]
+        if self.legacy:                  # the table is absent: today's string, byte for byte
+            s = ('((' + ' OR '.join(f"{alias}.source LIKE '{p}%'" for p in PUBLIC) + ')'
+                 + ''.join(f" AND {alias}.source != '{x}'" for x in PRIVATE) + ')')
+        else:
+            col = f'{alias}.source'
+            terms = []
+            for r in self.rows:
+                if not r['public']:
+                    continue
+                par = self._parent(r)
+                if par is not None and par['public']:
+                    continue             # covered by its parent's term
+                t = _match_sql(col, r)
+                if r['prefix']:          # minus the private rows below it
+                    ex = [q for q in self.rows if not q['public'] and q['name'].startswith(r['name'])
+                          and (len(q['name']) > len(r['name']) or not q['prefix'])]
+                    t += ''.join(f' AND NOT {_match_sql(col, q)}' for q in ex)
+                terms.append(f'({t})')
+            s = '(' + (' OR '.join(terms) if terms else '0') + ')'
+        self._sql[alias] = s
+        return s
+
+    def like_patterns(self, sources=()):
+        """the public set as a tuple of LIKE patterns ('x%' = a prefix, 'x' = exact) with no negations, for callers
+        that bind patterns as parameters.  A public prefix with private rows below it is expanded to the exact public
+        names among `sources` (every distinct sighting source under it), so the tuple is exact for those sources."""
+        out = []
+        for r in self.rows:
+            if not r['public']:
+                continue
+            par = self._parent(r)
+            if par is not None and par['public']:
+                continue
+            ex = [q for q in self.rows if not q['public'] and r['prefix'] and q['name'].startswith(r['name'])
+                  and (len(q['name']) > len(r['name']) or not q['prefix'])]
+            if not r['prefix']:
+                out.append(r['name'])
+            elif not ex:
+                out.append(r['name'] + '%')
+            else:
+                out += sorted(s for s in sources if s.startswith(r['name']) and self.is_public(s))
+        return tuple(out)
+
+
+_REG = {}                         # id(connection) -> (connection, Sources, stamp, checked at)
+
+
+def _stamp(db):
+    try:
+        return tuple(db.execute('SELECT count(*), max(updated) FROM source').fetchone())
+    except sqlite3.OperationalError:  # no table
+        return None
+
+
+def registry(db=None):
+    """the Sources of store connection `db` (None: the default store, read-only); the fallback constants when the
+    table is absent or empty.  Cached per connection, re-validated at most every REGISTRY_TTL seconds."""
+    import time
+    if db is None:
+        db = _default_ro()
+        if db is None:
+            return Sources(_LEGACY, legacy=True)
+    t = time.time()
+    c = _REG.get(id(db))
+    if c is not None and c[0] is db and t - c[3] < REGISTRY_TTL:
+        return c[1]
+    stamp = _stamp(db)
+    if c is not None and c[0] is db and c[2] == stamp:
+        _REG[id(db)] = (db, c[1], stamp, t)
+        return c[1]
+    if stamp is None or not stamp[0]:
+        S = Sources(_LEGACY, legacy=True)
+    else:
+        cur = db.execute('SELECT * FROM source')
+        cols = [d[0] for d in cur.description]
+        S = Sources([dict(zip(cols, r)) for r in cur])
+    _REG[id(db)] = (db, S, stamp, t)
+    return S
+
+
+_DEFAULT_RO = []
+
+
+def _default_ro():
+    if not _DEFAULT_RO:
+        if not os.path.exists(DEFAULT):
+            return None
+        _DEFAULT_RO.append(sqlite3.connect(f'file:{DEFAULT}?mode=ro', uri=True, timeout=60, check_same_thread=False))
+    return _DEFAULT_RO[0]
+
+
+def is_public(source, db=None):
+    """sighting source `source` is public (the registry of store connection `db`, default: the default store)"""
+    return registry(db).is_public(source)
+
+
+def public_sql(alias='g', db=None):
+    """SQL condition: sighting `alias` is a public source (the registry of `db`, default: the default store)"""
+    return registry(db).sql(alias)
+
+
+CLAIM_LIST = 'claim list'         # registry kind: a list of claimed sides with no packings behind it
+
+
+def target_claims_sql(col='source', db=None):
+    """SQL condition on a claims-table source column: the claim is not from a sides-only claim list (registry kind
+    CLAIM_LIST).  For code that reads the claims table as a search target or a "known side" (campaign setup, success
+    bars): those keep to the register and issue claims, so registering a claim list changes record checks and reports
+    (Store.frontier / unverified) but not what the search aims at.  '1' when there is no such list (or no registry)."""
+    names = [r['name'] for r in registry(db).rows if r.get('kind') == CLAIM_LIST and not r['prefix']]
+    pref = [r for r in registry(db).rows if r.get('kind') == CLAIM_LIST and r['prefix']]
+    t = ([f"{col} NOT IN ({', '.join(_q(x) for x in names)})"] if names else []) + [f'NOT {_match_sql(col, r)}' for r in pref]
+    return '(' + ' AND '.join(t) + ')' if t else '1'
+
+
+def has_source_table(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source'").fetchone() is not None
+
+
+def register_source(db, name, public, prefix=False, kind=None, label=None, url=None, finder=None, note=None,
+                    commit=True):
+    """insert or update one registry row (the table must exist: `pk.py sources --migrate --apply` creates it).
+    Returns 'new', 'changed' or 'same'."""
+    if not has_source_table(db):
+        raise RuntimeError('no source table in this store: run `pk.py sources --migrate --apply` first')
+    new = dict(public=int(bool(public)), kind=kind, label=label, url=url, finder=finder, note=note)
+    r = db.execute('SELECT public, kind, label, url, finder, note FROM source WHERE name=? AND prefix=?',
+                   (name, int(bool(prefix)))).fetchone()
+    t = now()
+    if r is None:
+        db.execute('INSERT INTO source(name,prefix,public,kind,label,url,finder,note,added,updated) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                   (name, int(bool(prefix)), new['public'], kind, label, url, finder, note, t, t))
+        out = 'new'
+    elif tuple(r) != tuple(new.values()):
+        db.execute('UPDATE source SET public=?, kind=?, label=?, url=?, finder=?, note=?, updated=? WHERE name=? AND prefix=?',
+                   (*new.values(), t, name, int(bool(prefix))))
+        out = 'changed'
+    else:
+        out = 'same'
+    if commit:
+        db.commit()
+    _REG.pop(id(db), None)
+    return out
+
+
+def migrate_sources(db, apply=False, log=print):
+    """create the source table and write the generic seed rows (idempotent; existing rows are left as they are, so a
+    flag changed by hand survives a rerun).  Dry run unless apply.  -> {'table': created?, 'seeded': [names]}"""
+    had = has_source_table(db)
+    have = set()
+    if had:
+        have = {(r[0], r[1]) for r in db.execute('SELECT name, prefix FROM source')}
+    todo = [r for r in SEED if (r['name'], r['prefix']) not in have]
+    log(f"source table: {'present' if had else 'would be created' if not apply else 'created'}; seed rows to add: "
+        + (', '.join(f"{r['name']}{'*' if r['prefix'] else ''} ({'public' if r['public'] else 'private'})" for r in todo)
+           or 'none'))
+    cols = {r[1] for r in db.execute('PRAGMA table_info(frontier)')}
+    if 'claimed' not in cols:
+        log('frontier (claims) table: ' + ('adding' if apply else 'would add') + " column 'claimed' (the claim's own date)")
+    if apply:
+        db.executescript(SOURCE_SCHEMA)
+        if 'claimed' not in cols:
+            db.execute('ALTER TABLE frontier ADD COLUMN claimed TEXT')
+        t = now()
+        for r in todo:
+            db.execute('INSERT OR IGNORE INTO source(name,prefix,public,kind,label,url,finder,note,added,updated) '
+                       'VALUES (?,?,?,?,?,?,?,?,?,?)', (r['name'], r['prefix'], r['public'], r.get('kind'), r.get('label'),
+                                                     r.get('url'), r.get('finder'), r.get('note'), t, t))
+        db.commit()
+        _REG.pop(id(db), None)
+    return dict(table=not had, seeded=[r['name'] for r in todo])
 
 
 def now():
@@ -201,9 +440,42 @@ class Store:
         t = set(json.loads(self.db.execute('SELECT tags FROM packing WHERE id=?', (pid,)).fetchone()[0]))
         self.set(pid, tags=(t | set(tags)) - set(remove))
 
-    def set_frontier(self, n, s, s_str, finder, source, ref, pending, packing=None):
-        self.db.execute('INSERT OR REPLACE INTO frontier VALUES (?,?,?,?,?,?,?,?,?)',
-                        (n, float(s), s_str, finder, source, ref, int(pending), packing, now()))
+    def set_frontier(self, n, s, s_str, finder, source, ref, pending, packing=None, claimed=None):
+        """one claims row (n, source).  claimed: the claim's own date as its source states it (column added by
+        `pk.py sources --migrate`; only written when given)"""
+        if claimed is None:
+            self.db.execute('INSERT OR REPLACE INTO frontier(n,s,s_str,finder,source,ref,pending,packing,updated) '
+                            'VALUES (?,?,?,?,?,?,?,?,?)', (n, float(s), s_str, finder, source, ref, int(pending), packing, now()))
+        else:
+            self.db.execute('INSERT OR REPLACE INTO frontier(n,s,s_str,finder,source,ref,pending,packing,updated,claimed) '
+                            'VALUES (?,?,?,?,?,?,?,?,?,?)', (n, float(s), s_str, finder, source, ref, int(pending), packing,
+                                                             now(), claimed))
+
+    def replace_claims(self, source, rows, finder_default=None, commit=True):
+        """make the claims of `source` exactly `rows` ([dict(n, s, s_str=None, finder=None, ref=None, claimed=None)]): rows
+        whose n dropped out are deleted, changed ones rewritten, unchanged ones left (their `updated` keeps the time the
+        claim last changed).  pending=1 (not the register's own rows).  -> dict(new, changed, same, removed)"""
+        old = {r['n']: r for r in self.db.execute('SELECT * FROM frontier WHERE source=?', (source,))}
+        new = {int(r['n']): r for r in rows}
+        out = dict(new=0, changed=0, same=0, removed=0)
+        gone = [n for n in old if n not in new]
+        if gone:
+            self.db.execute(f'DELETE FROM frontier WHERE source=? AND n IN ({",".join("?" * len(gone))})', (source, *gone))
+            out['removed'] = len(gone)
+        for n, r in sorted(new.items()):
+            o = old.get(n)
+            fnd = r.get('finder') or finder_default
+            key = (float(r['s']), r.get('s_str'), fnd, r.get('ref'), r.get('claimed'))
+            if o is not None and (o['s'], o['s_str'], o['finder'], o['ref'],
+                                  o['claimed'] if 'claimed' in o.keys() else None) == key:
+                out['same'] += 1
+                continue
+            self.set_frontier(n, r['s'], r.get('s_str'), fnd, source, r.get('ref'), True, r.get('packing'),
+                              claimed=r.get('claimed'))
+            out['changed' if o is not None else 'new'] += 1
+        if commit:
+            self.db.commit()
+        return out
 
     def set_basin(self, n, key, cls, S=None, status=None):
         """Certification of a basin, keyed by the polished side to 1e-9 (f'{s:.9f}')."""
@@ -386,15 +658,40 @@ class Store:
                 out[r['n']] = r
         return out
 
+    # credit: the sighting that claims it, then the register / a watched repo / the catalogue, a seed pool, and a
+    # file that merely sat in some issue's linked dir ('context') last; earliest first
+    CREDIT_RANK = {'claim': 0, 'record': 0, 'watch': 1, 'catalogue-current': 1, 'seed-pool': 2, 'context': 3}
+
     def public_best(self, n=None):
         """{n: (s, packing id, source, finder)}: the best feasible packing someone has published (sighting from a
-        PUBLIC source), per n"""
+        public source: the source registry), per n; credited sighting by (CREDIT_RANK of its kind, added, rowid)"""
+        S = registry(self.db)
+        if S.legacy:
+            return self._public_best_legacy(n)
+        pub = S.sql('g')
+        feas = "p.status != 'infeasible' AND (p.pen IS NULL OR p.pen <= 1e-9)"
+        rank = 'CASE g.kind ' + ' '.join(f"WHEN {_q(k)} THEN {v}" for k, v in self.CREDIT_RANK.items()) + ' ELSE 2 END'
+        # 12-05: per-n minimum over the distinct public packings first, then only the sightings of the packings at it
+        # (the registry's range terms use the source index; ~600k public sightings made the row-by-row loop slow)
+        if n is None:
+            m = (f"SELECT p.n, min(p.s) AS s FROM packing p WHERE p.id IN (SELECT g.packing FROM sighting g WHERE {pub}) "
+                 f"AND {feas} GROUP BY p.n")
+        else:                        # one n: walk its packings by side, stop at the first public one
+            m = (f"SELECT p.n, p.s FROM packing p WHERE p.n = ? AND {feas} AND EXISTS (SELECT 1 FROM sighting g WHERE "
+                 f"g.packing = p.id AND {pub}) ORDER BY p.s LIMIT 1")
+        q = (f"WITH m AS ({m}), "
+             f"c AS (SELECT p.n, p.s, p.id, g.source, g.finder, ROW_NUMBER() OVER (PARTITION BY p.n ORDER BY {rank}, "
+             f"coalesce(g.added, ''), g.rowid) AS rn FROM m JOIN packing p ON p.n = m.n AND p.s = m.s "
+             f"JOIN sighting g ON g.packing = p.id WHERE {pub} AND {feas}) "
+             f"SELECT n, s, id, source, finder FROM c WHERE rn = 1")
+        return {r[0]: (r[1], r[2], r[3], r[4]) for r in self.db.execute(q, (n,) if n is not None else ())}
+
+    def _public_best_legacy(self, n=None):
+        """public_best as before the registry (12-05: kept verbatim for a store without the source table)"""
         q = ("SELECT p.n, p.s, p.id, g.source, g.finder, g.kind, g.added FROM sighting g JOIN packing p ON p.id = g.packing "
-             f"WHERE {public_sql('g')} AND p.status != 'infeasible' AND (p.pen IS NULL OR p.pen <= 1e-9)"
+             f"WHERE {public_sql('g', self.db)} AND p.status != 'infeasible' AND (p.pen IS NULL OR p.pen <= 1e-9)"
              + (' AND p.n = ?' if n is not None else ''))
-        # credit: the sighting that claims it, then the register / a watched repo / the catalogue, a seed pool, and a
-        # file that merely sat in some issue's linked dir ('context') last; earliest first
-        rank = {'claim': 0, 'record': 0, 'watch': 1, 'catalogue-current': 1, 'seed-pool': 2, 'context': 3}
+        rank = self.CREDIT_RANK
         out, key = {}, {}
         for r in self.db.execute(q, (n,) if n is not None else ()):
             k = (r['s'], rank.get(r['kind'], 2), r['added'] or '')
@@ -505,3 +802,56 @@ class Store:
 
     def sightings(self, pid):
         return self.db.execute('SELECT * FROM sighting WHERE packing=? ORDER BY added', (pid,)).fetchall()
+
+
+def sources_cli(path, a):
+    """`pk.py sources`: list / check / migrate / set (read-only unless --apply or --set)"""
+    import sqlite3 as _s
+    write = bool(a.set) or (a.migrate and a.apply)
+    db = _s.connect(path, timeout=60) if write else _s.connect(f'file:{path}?mode=ro', uri=True, timeout=60)
+    if a.migrate:
+        migrate_sources(db, apply=a.apply)
+        if not a.apply:
+            print('dry run: nothing written (--apply to write)')
+        return
+    if a.set:
+        if a.public is None:
+            raise SystemExit('--set needs --public 0|1')
+        print(a.set, register_source(db, a.set, a.public, prefix=a.prefix, kind=a.kind, label=a.label, url=a.url,
+                                     finder=a.finder, note=a.note))
+        return
+    S = registry(db)
+    if a.check:
+        for s in a.check:
+            r = S.lookup(s)
+            print(f"{s}: {'public' if r and r['public'] else 'private'} "
+                  + (f"(row {r['name']}{'*' if r['prefix'] else ''}{', ' + r['kind'] if r.get('kind') else ''})" if r else '(no row)'))
+        return
+    print('source registry: ' + ('ABSENT (fallback constants; `pk.py sources --migrate` creates it)' if S.legacy
+                                 else f'{len(S.rows)} rows') + '.  * = prefix row; the most specific matching row decides')
+    cnt = {}
+    if a.counts:
+        for src, k in db.execute('SELECT source, count(*) FROM sighting GROUP BY source'):
+            r = S.lookup(src)
+            key = (r['name'], r['prefix']) if r else None
+            c = cnt.setdefault(key, [0, 0]); c[0] += k; c[1] += 1
+    rows = sorted(S.rows, key=lambda r: (r['name'], -r['prefix']))
+    folded = collections.Counter()           # exact rows that only repeat their parent's flag: one line per parent
+    for r in rows:
+        par = S._parent(r)
+        if not getattr(a, 'all', False) and not r['prefix'] and par is not None and par['public'] == r['public']:
+            folded[par['name']] += 1
+            c = cnt.pop((r['name'], 0), None)
+            if c:
+                pc = cnt.setdefault((par['name'], 1), [0, 0]); pc[0] += c[0]; pc[1] += c[1]
+    for r in rows:
+        par = S._parent(r)
+        if not getattr(a, 'all', False) and not r['prefix'] and par is not None and par['public'] == r['public']:
+            continue
+        c = cnt.get((r['name'], r['prefix']))
+        print(f"  {'public ' if r['public'] else 'PRIVATE'} {r['name'] + ('*' if r['prefix'] else ''):40s} "
+              f"{(r.get('kind') or ''):12s} {(r.get('finder') or '')[:16]:16s} {(r.get('url') or '')[:48]:48s}"
+              + (f" {c[0]:8d} sightings {c[1]:6d} sources" if c else '')
+              + (f"  (+ {folded[r['name']]} exact rows, same flag: --all)" if r['prefix'] and folded[r['name']] else ''))
+    if a.counts and None in cnt:
+        print(f'  (no row: private)  {cnt[None][0]} sightings, {cnt[None][1]} sources')

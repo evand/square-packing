@@ -104,14 +104,14 @@ def queue(db, status=None, n=None):
                       a).fetchall()
 
 
-def _pub_clause(alias='g'):
-    return public_sql(alias)
+def _pub_clause(alias='g', db=None):
+    return public_sql(alias, db)
 
 
 def _origin(db, pid):
     """first non-public sighting source of a packing (the mechanism that made it)"""
     for r in db.execute('SELECT source FROM sighting WHERE packing=? ORDER BY added', (pid,)):
-        if not is_public(r[0]):
+        if not is_public(r[0], db):
             return r[0]
     return None
 
@@ -142,7 +142,7 @@ def scan(db, frontier, thr=THR, nmin=NMIN, nmax=NMAX, ns=None, ids=None, per_n=P
     w = ["p.status!='infeasible'", 'p.grid=0', 'p.n BETWEEN ? AND ?']
     a = [nmin, nmax]
     if not include_public:
-        w.append(f'NOT EXISTS (SELECT 1 FROM sighting g WHERE g.packing=p.id AND {_pub_clause()})')
+        w.append(f'NOT EXISTS (SELECT 1 FROM sighting g WHERE g.packing=p.id AND {_pub_clause("g", db)})')
     w.append('NOT EXISTS (SELECT 1 FROM sighting g WHERE g.packing=p.id AND ('
              + ' OR '.join(f"g.source LIKE '{t}%'" for t in TERMINAL) + '))')
     if _has_queue(db):
