@@ -5,6 +5,10 @@ Tables
   packing(id, hash UNIQUE, n, s, s_str, coords BLOB f64 (n,3), status, s_exact, fp, ntilted, grid, pen, parent, tags, added)
   sighting(packing, source, finder, ref, kind, added)   -- where a packing was seen (many per packing)
   frontier(n, s, s_str, finder, source, ref, pending, updated[, claimed])  -- the CLAIMS table, one row per (n, source)
+  claim_log(n, source, s, s_str, finder, ref, claimed, seen, at)  -- 12-06: claim HISTORY, append-only beside the
+                                           claims table (every new or changed claim, plus backdated rows a source loads
+                                           with log_claims); claims_at(t) = the board at time t.  Times are UTC text
+                                           'YYYY-MM-DDTHH:MM:SSZ' (utc_text); created only by `pk.py claimlog --migrate --apply`
   source(name, prefix, public, kind, label, url, finder, note, added, updated)  -- 12-05: which sighting sources are
                                            public (registry below; created only by `pk.py sources --migrate --apply`)
   basin(n, key, cls, S, status, added)  -- exactsolve verdict per screened f64 side key (f'{s:.9f}'): a lookup cache,
@@ -348,6 +352,134 @@ def now():
     return datetime.datetime.now().isoformat(timespec='seconds')
 
 
+# ---------- claim history (12-06) ----------
+# claim_log: one row per claim value a source has made at n (append-only; the `frontier` table keeps only the current
+# claim per (n, source)).  claimed = the claim's own date when the source states one, seen = when we recorded it (or,
+# for backdated rows, the earliest time the loader has evidence for), at = coalesce(claimed, seen): the time the claim
+# counts from.  All three are UTC text 'YYYY-MM-DDTHH:MM:SSZ' (utc_text), so they sort as strings.  Unique on
+# (n, source, value, at): re-logging the same claim is a no-op; a value that returns later is a new row.
+# Nothing that reads the claims table today reads this one: it is additive (claims_at, claim_history).
+CLAIM_LOG_SCHEMA = """
+CREATE TABLE IF NOT EXISTS claim_log (
+  n INTEGER NOT NULL, source TEXT NOT NULL, s REAL NOT NULL, s_str TEXT, finder TEXT, ref TEXT, claimed TEXT,
+  seen TEXT NOT NULL, at TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS claim_log_key ON claim_log(n, source, coalesce(s_str, s), at);
+CREATE INDEX IF NOT EXISTS claim_log_at ON claim_log(n, at);
+CREATE INDEX IF NOT EXISTS claim_log_src ON claim_log(source);
+"""
+UTC_FMT = '%Y-%m-%dT%H:%M:%SZ'
+
+
+def utc_text(x, naive='utc'):
+    """a time -> 'YYYY-MM-DDTHH:MM:SSZ' (UTC, whole seconds), or None for None / '' / '-'.  Accepts a datetime or a
+    string: ISO 8601 with 'T' or ' ', an offset or 'Z', a trailing ' UTC', or a bare date (midnight).  A time without a
+    zone is UTC (naive='utc') or this machine's local time (naive='local': the store's own `added` / `updated` columns)."""
+    if x is None:
+        return None
+    if isinstance(x, datetime.datetime):
+        d = x
+    else:
+        s = str(x).strip()
+        if s in ('', '-'):
+            return None
+        if s.endswith(' UTC'):
+            s = s[:-4] + '+00:00'
+        elif s.endswith('Z'):
+            s = s[:-1] + '+00:00'
+        d = datetime.datetime.fromisoformat(s)
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=datetime.timezone.utc) if naive == 'utc' else d.astimezone()
+    return d.astimezone(datetime.timezone.utc).strftime(UTC_FMT)
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime(UTC_FMT)
+
+
+def _utc_or_none(x):
+    try:
+        return utc_text(x)
+    except (ValueError, TypeError):
+        return None
+
+
+def has_claim_log(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claim_log'").fetchone() is not None
+
+
+def _log_key(r):
+    return (int(r['n']), r['s_str'] if r.get('s_str') is not None else float(r['s']), r['at'])
+
+
+def _log_row(source, r, seen=None):
+    """a claim dict -> a claim_log row dict (times normalised; seen defaults to `seen`, else now)"""
+    c = utc_text(r.get('claimed'))
+    sn = utc_text(r.get('seen')) or seen or utc_now()
+    return dict(n=int(r['n']), source=source, s=float(r['s']), s_str=r.get('s_str'), finder=r.get('finder'),
+                ref=r.get('ref'), claimed=c, seen=sn, at=c or sn)
+
+
+_LOG_COLS = ('n', 'source', 's', 's_str', 'finder', 'ref', 'claimed', 'seen', 'at')
+_LOG_INSERT = f'INSERT OR IGNORE INTO claim_log({",".join(_LOG_COLS)}) VALUES ({",".join("?" * len(_LOG_COLS))})'
+
+
+def _log_where(sources, n, w, a):
+    if sources is not None:
+        sources = [sources] if isinstance(sources, str) else list(sources)
+        w.append(f'source IN ({",".join("?" * len(sources))})'); a += sources
+    if n is not None:
+        w.append('n = ?'); a.append(int(n))
+
+
+def _dicts(cur):
+    cols = [d[0] for d in cur.description]
+    return (dict(zip(cols, r)) for r in cur)
+
+
+def claims_at(db, t, sources=None, n=None):
+    """{n: claim_log row (dict)}: per n the lowest claim that counts by time t (at = coalesce(claimed, seen) <= t, t in
+    any form utc_text reads; naive = UTC), over `sources` (exact names; None = every source); ties: the earliest.  The
+    board as it stood at t as far as the log knows it (a claim later withdrawn still counts: the log keeps the minimum
+    ever claimed).  db: any connection to a store (read-only is fine)."""
+    w, a = ['at <= ?'], [utc_text(t)]
+    _log_where(sources, n, w, a)
+    out = {}
+    for r in _dicts(db.execute('SELECT * FROM claim_log WHERE ' + ' AND '.join(w) + ' ORDER BY n, s, at', a)):
+        out.setdefault(r['n'], r)
+    return out
+
+
+def claim_history(db, n=None, sources=None):
+    """claim_log rows (dicts) ordered by n, at, s"""
+    w, a = [], []
+    _log_where(sources, n, w, a)
+    q = 'SELECT * FROM claim_log' + (' WHERE ' + ' AND '.join(w) if w else '') + ' ORDER BY n, at, s'
+    return list(_dicts(db.execute(q, a)))
+
+
+def migrate_claim_log(db, apply=False, log=print):
+    """create the claim_log table (empty table + indexes: no existing table is touched) and seed it with every current
+    claims-table row (claimed as stated, seen = the row's `updated`, local -> UTC), so each source's history starts
+    from what we hold now.  Idempotent; dry run unless apply.  -> {'table': created?, 'seed': rows}"""
+    had = has_claim_log(db)
+    cols = {r[1] for r in db.execute('PRAGMA table_info(frontier)')}
+    q = 'SELECT n, source, s, s_str, finder, ref, updated' + (', claimed' if 'claimed' in cols else ', NULL') + ' FROM frontier'
+    rows = []
+    for n, src, s, s_str, fnd, ref, upd, cl in db.execute(q):
+        try:
+            seen = utc_text(upd, naive='local') if upd else None
+        except ValueError:
+            seen = None
+        rows.append(_log_row(src, dict(n=n, s=s, s_str=s_str, finder=fnd, ref=ref, claimed=_utc_or_none(cl), seen=seen)))
+    log(f"claim_log table: {'present' if had else 'created' if apply else 'would be created'}; "
+        f"seed rows from the claims table: {len(rows)} (already logged ones are skipped)")
+    if apply:
+        db.executescript(CLAIM_LOG_SCHEMA)
+        db.executemany(_LOG_INSERT, [tuple(r[k] for k in _LOG_COLS) for r in rows])
+        db.commit()
+    return dict(table=not had, seed=len(rows))
+
+
 class Store:
     def __init__(self, path=DEFAULT):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -442,7 +574,14 @@ class Store:
 
     def set_frontier(self, n, s, s_str, finder, source, ref, pending, packing=None, claimed=None):
         """one claims row (n, source).  claimed: the claim's own date as its source states it (column added by
-        `pk.py sources --migrate`; only written when given)"""
+        `pk.py sources --migrate`; only written when given).  A new or changed claim is also appended to the claim
+        history (claim_log, when the store has it)"""
+        if self._has_claim_log():
+            o = self.db.execute('SELECT * FROM frontier WHERE n=? AND source=?', (n, source)).fetchone()
+            if o is None or (o['s'], o['s_str'], o['finder'], o['ref'], o['claimed'] if 'claimed' in o.keys() else None) \
+                    != (float(s), s_str, finder, ref, claimed):
+                r = _log_row(source, dict(n=n, s=s, s_str=s_str, finder=finder, ref=ref, claimed=_utc_or_none(claimed)))
+                self.db.execute(_LOG_INSERT, tuple(r[k] for k in _LOG_COLS))
         if claimed is None:
             self.db.execute('INSERT OR REPLACE INTO frontier(n,s,s_str,finder,source,ref,pending,packing,updated) '
                             'VALUES (?,?,?,?,?,?,?,?,?)', (n, float(s), s_str, finder, source, ref, int(pending), packing, now()))
@@ -476,6 +615,44 @@ class Store:
         if commit:
             self.db.commit()
         return out
+
+    def _has_claim_log(self):
+        if not getattr(self, '_claim_log', False):      # cache only a yes (the table can appear mid-session)
+            self._claim_log = has_claim_log(self.db)
+        return self._claim_log
+
+    def log_claims(self, source, rows, replace=False, seen=None, commit=True):
+        """bulk-load claim history rows for `source` ([dict(n, s, s_str=None, finder=None, ref=None, claimed=None,
+        seen=None)]; times in any form utc_text reads; a row without seen gets `seen`, else now).  Idempotent: a row
+        already logged (same n, value, at) is skipped.  replace=True: the source's log becomes exactly `rows` (for
+        history derived from files, rebuilt on each run).  One short transaction.  -> dict(new, same, removed)"""
+        if not self._has_claim_log():
+            raise RuntimeError('no claim_log table in this store: run `pk.py claimlog --migrate --apply` first')
+        seen = utc_text(seen) if seen else utc_now()
+        new = {}
+        for r in rows:
+            x = _log_row(source, r, seen)
+            new.setdefault(_log_key(x), x)
+        old = {_log_key(dict(r)) for r in self.db.execute('SELECT n, s, s_str, at FROM claim_log WHERE source=?', (source,))}
+        out = dict(new=sum(k not in old for k in new), same=sum(k in old for k in new), removed=0)
+        if replace:
+            out['removed'] = len(old - set(new))
+            self.db.execute('DELETE FROM claim_log WHERE source=?', (source,))
+            todo = list(new.values())
+        else:
+            todo = [x for k, x in new.items() if k not in old]
+        self.db.executemany(_LOG_INSERT, [tuple(x[k] for k in _LOG_COLS) for x in todo])
+        if commit:
+            self.db.commit()
+        return out
+
+    def claims_at(self, t, sources=None, n=None):
+        """module claims_at on this store"""
+        return claims_at(self.db, t, sources, n)
+
+    def claim_history(self, n=None, sources=None):
+        """module claim_history on this store"""
+        return claim_history(self.db, n, sources)
 
     def set_basin(self, n, key, cls, S=None, status=None):
         """Certification of a basin, keyed by the polished side to 1e-9 (f'{s:.9f}')."""
@@ -855,3 +1032,32 @@ def sources_cli(path, a):
               + (f"  (+ {folded[r['name']]} exact rows, same flag: --all)" if r['prefix'] and folded[r['name']] else ''))
     if a.counts and None in cnt:
         print(f'  (no row: private)  {cnt[None][0]} sightings, {cnt[None][1]} sources')
+
+
+def claimlog_cli(path, a):
+    """`pk.py claimlog`: --migrate [--apply] creates the claim history table; else read only: the log of --n, or the
+    lowest claim per n at --at (one line per n), over --source"""
+    import sqlite3 as _s
+    write = a.migrate and a.apply
+    db = _s.connect(path, timeout=60) if write else _s.connect(f'file:{path}?mode=ro', uri=True, timeout=60)
+    if a.migrate:
+        migrate_claim_log(db, apply=a.apply)
+        if not a.apply:
+            print('dry run: nothing written (--apply to write)')
+        return
+    if not has_claim_log(db):
+        raise SystemExit('no claim_log table (pk.py claimlog --migrate --apply creates it)')
+    src = a.source.split(',') if a.source else None
+    if a.at:
+        C = claims_at(db, a.at, src, a.n)
+        for k in sorted(C):
+            r = C[k]
+            print(f"{k:5d} {r['s']:.12f} {r['at']} {r['source']} {r['finder'] or ''}")
+        print(f'{len(C)} n with a claim by {utc_text(a.at)}')
+        return
+    R = claim_history(db, a.n, src)
+    for r in R[-a.limit:] if a.limit else R:
+        print(f"{r['n']:5d} {r['s']:.12f} at {r['at']} (claimed {r['claimed'] or '-'}, seen {r['seen']}) "
+              f"{r['source']} {r['finder'] or ''}")
+    st = collections.Counter(r['source'] for r in R)
+    print(f'{len(R)} rows: ' + ', '.join(f'{k} {v}' for k, v in st.most_common(8)))

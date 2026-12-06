@@ -44,6 +44,9 @@ copying coordinates.  Store: runs/store.sqlite (env PK_STORE overrides).
                                            without the table, the fallback constants
   pk.py sources --migrate [--apply]        create the registry + claimed-date column, seed the generic rows (dry run)
   pk.py sources --set NAME --public 0|1 [--prefix] [--kind K --label L --url U --finder F --note T]   one row
+  pk.py claimlog [--n N] [--source S,S] [--at TIME] [--limit K]   claim history (pk/store.py claim_log): the log of
+                                           n, or the lowest claim per n at TIME (read only)
+  pk.py claimlog --migrate [--apply]       create the claim history table, seeded from the claims table (dry run)
   pk.py ingest [--apply] [--since ISO] [--no-fresh | --fresh-later];  pk.py ingest --fresh-pending   sync-register + watch --apply + fresh.py since
                                            the last ingest -> near-miss queue (pk/ingest.py; dry run without --apply)
 """
@@ -185,6 +188,10 @@ def main():
     p.add_argument('--prefix', action='store_true')
     for k in ('kind', 'label', 'url', 'finder', 'note'):
         p.add_argument(f'--{k}')
+    p = sp.add_parser('claimlog', help='claim history: claims as they stood at a time (pk/store.py claim_log)')
+    p.add_argument('--n', type=int); p.add_argument('--source', help='exact source names, comma separated')
+    p.add_argument('--at', help='a time (UTC unless it says otherwise): lowest claim per n by then')
+    p.add_argument('--limit', type=int); p.add_argument('--migrate', action='store_true'); p.add_argument('--apply', action='store_true')
     p = sp.add_parser('ingest'); p.add_argument('--apply', action='store_true'); p.add_argument('--since')
     p.add_argument('--no-fresh', action='store_true')
     p.add_argument('--fresh-later', action='store_true', help='syncs now, fresh pass deferred (pk/ingest.py)')
@@ -203,6 +210,9 @@ def main():
     if a.cmd == 'sources':                                      # read-only unless --apply / --set
         from pk.store import sources_cli
         return sources_cli(spath, a)
+    if a.cmd == 'claimlog':                                     # read-only unless --migrate --apply
+        from pk.store import claimlog_cli
+        return claimlog_cli(spath, a)
     if a.cmd == 'nearmiss' and a.action == 'list':            # read-only: safe while a run writes the store
         from pk import nearmiss
         nearmiss.print_list(nearmiss.ro_db(spath), nearmiss.frontier_fn(spath), a)
