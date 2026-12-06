@@ -779,12 +779,14 @@ class Executor:
     def _put(self, fn, units, one):
         """queue units, each a list of (args, kwargs) -> their Futures (one: a unit's result is its single call's)"""
         main = getattr(sys.modules['__main__'], '__file__', None)
+        main = main if main and os.path.isfile(main) else None      # a script on stdin ('<stdin>') has no file to load
         paths = []
         for calls in units:
             with self.lock:
                 self.seq += 1; p = os.path.join(self.dir, str(self.seq))
             with open(p + '.tmp', 'wb') as o:
-                pickle.dump((os.path.abspath(main) if main else None, dict(os.environ)), o)
+                pickle.dump((os.path.abspath(main) if main else None, dict(os.environ),
+                             [os.path.abspath(x or os.getcwd()) for x in sys.path]), o)
                 pickle.dump(dict(self.job, fn=fn, calls=calls, one=one), o)
             os.replace(p + '.tmp', p + '.call'); paths.append(p)
         add(self.campaign, [[sys.executable, os.path.abspath(__file__), '_call', p] for p in paths], self.prio)
@@ -880,10 +882,13 @@ def _done(p, r):
 def _call(p):
     """run one Executor unit -> exit status"""
     with open(p + '.call', 'rb') as f:
-        main, env = (lambda m: m if isinstance(m, tuple) else (m, None))(pickle.load(f))     # (path, env); a path before 11-02
+        head = pickle.load(f)                        # (path, env, sys.path); (path, env) before 12-06; a path before 11-02
+        main, env, path = (*head, None, None)[:3] if isinstance(head, tuple) else (head, None, None)
         for k, v in (env or {}).items():             # the caller's environment, as a ProcessPoolExecutor worker has it
             if k not in THREAD_VARS and k not in ('PK_JOB_NAME', 'PK_POOL_UNIT'):
                 os.environ[k] = v
+        if path:                                     # the caller's import path, in its order (as multiprocessing's spawn does):
+            sys.path[:] = path + [x for x in sys.path if x not in path]    # its script and the unit's pickle import what it could
         if main:                                     # functions of the calling script (as multiprocessing's spawn does)
             sys.path.insert(0, os.path.dirname(os.path.realpath(main)))
             spec = importlib.util.spec_from_file_location('__mp_main__', main)
