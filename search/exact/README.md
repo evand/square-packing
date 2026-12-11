@@ -25,6 +25,8 @@ optimum of the same packing).  See `batch/README.md`.
 |---|---|
 | `minpoly.py` | contact graph → number field `K = ℚ[t]/f`, exact configuration over `K`, the minimal polynomial of S and an isolating interval |
 | `verify_exact.py` | independent stdlib check of `minpoly.py`'s output: contacts ≡ 0 mod f, the rest separated by interval arithmetic |
+| `symview.py VIEW.json BASE.minpoly.json OUT.minpoly.json` | exact form of a four-fold symmetric *regularized view* (12-10, made for n = 209): the incidences tight in the view plus the quarter-turn equations, solved over the base form's field; every square in `K`, no free squares; same format, so `verify_exact.py` checks it.  Assumes one tilted class and a quarter turn about the box centre; the pin path for leftover flat directions is untested (209 needed none) |
+| `verify_sym.py` | independent stdlib check that an exact form is invariant under the quarter turn (x, y) → (S − y, x), as identities in `K`; prints the orbit sizes |
 | `minpoly/run_minpoly.sh`, `minpoly/summary.py` | batch over the register → `minpoly/results.md` (269/324 verified 10-07) |
 | `localmin.py` | grade-A local-minimum certificates (exact multipliers in `K`, rational left inverse) |
 | `lean_cert.py`, `localmin_lean.py` | Lean certificates (`lean/Sqpack/Exact/`) |
