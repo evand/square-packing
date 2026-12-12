@@ -38,6 +38,9 @@ copying coordinates.  Store: runs/store.sqlite (env PK_STORE overrides).
                                            [--requires F,F] [--asof ISO]; ARM = CHAIN | 'dn=D: CHAIN' | @MOVE
                                            paired test on store parents, every application a pool unit + move-log row;
                                            pk.py try --report X (pk/lab.py)
+  pk.py grade FILE|ID|best:N... [--n N] [--ref S] [--board S] [--keep JSONL]   side after one cheap relax at count n
+                                           (surplus trimmed, deficit placed with overlap; pk/grade.py): the number a
+                                           build is judged by; its input count is printed last
   pk.py stages [KIND] [--status lab] [--md]   stage registry with status, evidence, declared facts and move-log use
   pk.py stages --follow X | --precede X | --slot X | --check CHAIN [--dn D]   where a stage can go (declared facts)
   pk.py sources [--counts] [--check SOURCE...]   the source registry: which sighting sources are public (pk/store.py);
@@ -197,6 +200,14 @@ def main():
     p.add_argument('--fresh-later', action='store_true', help='syncs now, fresh pass deferred (pk/ingest.py)')
     p.add_argument('--fresh-pending', action='store_true', help='run the deferred fresh pass')
     p.add_argument('--nmax', type=int, default=324)
+    p = sp.add_parser('grade', help='side after one cheap relax at count n, whatever the input count (pk/grade.py)')
+    p.add_argument('refs', nargs='+', help='packing files, .npy rows (x, y, deg), store ids or best:N')
+    p.add_argument('--n', type=int, help='count to grade at (default: the input count)')
+    p.add_argument('--ref', type=float, help='reference side (default: the store best at n)')
+    p.add_argument('--board', type=float, help='a board side at n (gap column)')
+    p.add_argument('--box', type=float, help="input box side (default: the file's side)")
+    p.add_argument('--seed', type=int, default=0); p.add_argument('--relax', help='relax chain (default: pk.grade.CHEAP)')
+    p.add_argument('--keep', metavar='JSONL', help='append each graded build to this file (pk.grade.keep)')
     a = ap.parse_args()
     spath = a.store or os.environ.get('PK_STORE') or os.path.join(HERE, 'runs', 'store.sqlite')
     if a.cmd in ('archive-dedupe', 'archive-restore'):          # store read-only here
@@ -216,6 +227,32 @@ def main():
     if a.cmd == 'nearmiss' and a.action == 'list':            # read-only: safe while a run writes the store
         from pk import nearmiss
         nearmiss.print_list(nearmiss.ro_db(spath), nearmiss.frontier_fn(spath), a)
+        return
+    if a.cmd == 'grade':                                        # the store read-only (load, reference side)
+        from pk import grade as G
+        from pk.offer import load, ro, BEST, FEAS
+        rows = []
+        for ref in a.refs:
+            p = load(ref)
+            n = a.n or p.n; S_ref = a.ref
+            if S_ref is None and os.path.exists(spath):
+                h = ro(spath)
+                try:
+                    r = h.db.execute(f'SELECT MIN(s) FROM packing WHERE {BEST}', (n, FEAS)).fetchone()
+                    S_ref = None if r is None or r[0] is None else float(r[0])
+                finally:
+                    h.close()
+            g = G.grade(a.box if a.box is not None else float(p.s), p.sq, n, S_ref=S_ref, seed=a.seed,
+                        relax=a.relax or G.CHEAP)
+            g['label'] = os.path.basename(str(ref))
+            if a.keep:
+                G.keep(g, a.keep)
+            print(f"{g['label']}: n {n}  side {g['side'] if g['side'] is None else format(g['side'], '.9f')}  "
+                  f"feasible {g['feasible']}  overlap before relax max {g['place_pen']:.4f} sum {g['place_ov']:.4f}  "
+                  f"input count {g['natural_count']} (added {g['added']}, dropped {g['dropped']})  cpu {g['cpu']:.1f}s"
+                  + (f"  why {g['why']}" if g['why'] else ''))
+            rows.append(g)
+        G.grade_table(rows, board=a.board)
         return
     if a.cmd == 'stages':                                       # the store read-only (move-log use)
         from pk import lab

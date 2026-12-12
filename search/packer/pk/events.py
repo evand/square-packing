@@ -990,6 +990,11 @@ def apply_chain(spec, n, s0, sq0, seed, fq_timeout):
                             for r_ in lg if r_.get('stage') != 'keep.best']   # after each stage (a stage repeated in
         #                                                     a chain keeps its last params under its name; all in _draws)
         params['_moved'] = moved(sq0, p.sq)                     # 11-04: how far the output is from its parent
+        if not ok:                                              # 12-06: an off-count / infeasible output's facts
+            from .grade import off_facts                        # (pk/grade.py: cheap; graded after the row is written)
+            off = off_facts(p, n)
+            if off is not None:
+                params['_off'] = off
     except Exception as e:
         ok, p, params = False, None, dict(error=repr(e)[:160])
     return p, (float(p.s) if ok else None), params, cpu() - t
@@ -1039,8 +1044,11 @@ def run_unit(u):
                 keep = not (mv['dn'] == 0 and abs(s1 - s0) <= s0 * WIN_RTOL) and (kept is None or below(s1, kept))
                 kept = s1 if keep else kept          #  stored output, is not a new parent: no flood of copies)
             ad = {} if mv.get('admit', 'better') == 'better' else dict(admit=mv['admit'])
-            cid = store.record(u['pid'], u['move'], dict(params, seed=seed, **ad, **asg), p if keep else None, c, run=run,
-                               n=u['n0'], s=s1)
+            rp = dict(params, seed=seed, **ad, **asg)
+            cid = store.record(u['pid'], u['move'], rp, p if keep else None, c, run=run, n=u['n0'], s=s1)
+            if '_off' in params:                     # 12-06: the row is written; grade the off-count output at n into
+                from .grade import log_off           # it (logging only, never stored; its CPU is not the unit's)
+                c0 += log_off(store.db, u['pid'], run, rp, p, n, seed)
             if cid is not None:
                 fam = F.fill([(cid, s1, p.sq.astype('<f8').tobytes(), None)], n, path=store_path()).get(cid)
                 if fam not in cfg['exclude']:
@@ -1222,6 +1230,35 @@ def worker(i, path, max_idle, job, max_units=None, only=None):
 
 # ------------------------------------------------------------------ reports
 
+def _off_lines(db, name, med):
+    """12-06: per move, outputs off the target count or infeasible (move-log params '_off') and their sides graded at
+    the target n ('_graded', pk/grade.py) as score gaps to the campaign's best at n; [] when there are none"""
+    try:
+        st = store_ro()
+        try:
+            R = st.execute("SELECT mechanism, n, params FROM expansion WHERE run LIKE ? AND params LIKE '%\"_off\"%'",
+                           (f'runs/events/{name}/%',)).fetchall()
+        finally:
+            st.close()
+    except Exception:
+        return []
+    if not R:
+        return []
+    ref = {n: s for n, s in db.execute('SELECT n, MIN(s) FROM nbest WHERE campaign=? GROUP BY n', (name,))}
+    by = {}
+    for mv, n, P in R:
+        P = json.loads(P or '{}'); s = (P.get('_graded') or {}).get('side'); nt = int((P.get('_graded') or {}).get('n') or n)
+        b = by.setdefault(mv, [0, []]); b[0] += 1
+        if s is not None:
+            r_ = ref.get(nt, float(kgrid(nt)))
+            b[1].append((s - r_) / math.sqrt(nt))
+    out = ['', '| move | off-count / infeasible outputs | graded at n: min / median gap (score) |', '|---|---|---|']
+    for mv, (k, G) in sorted(by.items()):
+        G.sort()
+        out.append(f"| {mv} | {k} | {f'{G[0]:+.3e} / {med(G):+.3e}' if G else ''} |")
+    return out
+
+
 def report(db, name):
     r = db.execute('SELECT path, budget_cpu_h, unit_cpu, t0, status FROM campaign WHERE name=?', (name,)).fetchone()
     if not r:
@@ -1245,6 +1282,7 @@ def report(db, name):
     for row in db.execute('SELECT cond, move, COUNT(*), SUM(apps), SUM(cpu) / 3600, SUM(wins), SUM(gain) FROM unit WHERE '
                           'campaign=? AND cpu IS NOT NULL GROUP BY cond, move ORDER BY cond, move', (name,)):
         out.append('| {} | {} | {} | {} | {:.2f} | {} | {:.2e} |'.format(*row))
+    out += _off_lines(db, name, med)
     S = db.execute("SELECT COUNT(*), SUM(status='error'), SUM(status='lost'), SUM(status='empty') FROM unit WHERE campaign=?",
                    (name,)).fetchone()
     C = [x for (x,) in db.execute('SELECT COALESCE(claim_s, 0) + COALESCE(record_s, 0) FROM unit WHERE campaign=? AND cpu IS NOT NULL',

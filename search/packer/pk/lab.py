@@ -125,10 +125,11 @@ def apply(name, arm, chain, pid, rep, seed, fq_timeout=300.0, tags=(), lim=None,
         p, s1, params, cpu = apply_chain(chain, n + dn, s0, np.frombuffer(c, '<f8').reshape(-1, 3), seed, fq_timeout)
         from .families import kgrid
         keep = s1 is not None and s1 < min(s0 * (1 - WIN_RTOL) if lim is None else lim, kgrid(n + dn) - 1e-9)
-        cid = st.record(pid, chain, dict(params, seed=seed, arm=arm, rep=rep, admit='better' if lim is None else 'window',
-                                         **({'dn': dn} if dn else {})),
-                        p if keep else None, cpu, run=f'try:{name}',
-                        n=n, s=s1, tags=tags)
+        rp = dict(params, seed=seed, arm=arm, rep=rep, admit='better' if lim is None else 'window', **({'dn': dn} if dn else {}))
+        cid = st.record(pid, chain, rp, p if keep else None, cpu, run=f'try:{name}', n=n, s=s1, tags=tags)
+        if '_off' in params:                              # 12-06: row written; the off-count output graded at n into it
+            from .grade import log_off                    # (logging only: never offered to the store)
+            log_off(st.db, pid, f'try:{name}', rp, p, n + dn, seed)
         return dict(arm=arm, pid=pid, rep=rep, s0=s0, s=s1, cpu=cpu, child=cid)
     finally:
         st.close()
@@ -320,8 +321,9 @@ def report(name, path=None):
            + (f'; seed base {P.get("seeds") or 0}' if P else '')        # a plan from before 12-02: base 0
            + (f'; references as of {P["asof"]}' if P.get('asof') else '') + (' (control once per parent)' if ctl1 else ''),
            '', '| arm | n | ref | tries | failed | below parent | wins | best - ref | gain / CPU-h | pairs | '
-           '+ / - / = vs ctl | median paired diff (score) | median output gap (score) |',
-           '|---|---|---|---|---|---|---|---|---|---|---|---|---|']
+           '+ / - / = vs ctl | median paired diff (score) | median output gap (score) | off-count / infeasible | '
+           'graded at n: min / median gap (score) |',
+           '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|']
     keys = sorted({(r['arm'], r['nt']) for r in R}, key=lambda k: (k[0] != 'ctl', k))
     for arm, n in keys + [(a, None) for a in sorted({a for a, _ in keys}, key=lambda a: (a != 'ctl', a))]:
         G = [r for r in R if r['arm'] == arm and (n is None or r['nt'] == n)]
@@ -335,10 +337,16 @@ def report(name, path=None):
         bp = sum(below(r['s'], r['s0']) for r in ok if r['dn'] == 0) if any(r['dn'] == 0 for r in G) else ''
         bs = min((r['s'] - ref[r['nt']] for r in ok), default=None) if n is not None else None
         og = [gap(r['out'], r['nt']) for r in ok]
+        # 12-06: outputs off the target count or infeasible ('_off'), and their sides graded at the target n
+        # ('_graded', pk/grade.py) as score gaps to the reference
+        fo = [r for r in G if '_off' in r['params']]; ko = len(fo)
+        GO = sorted(gap(r['params']['_graded']['side'], r['nt']) for r in fo
+                    if (r['params'].get('_graded') or {}).get('side') is not None)
         out.append(f"| {arm} | {n if n is not None else 'all'} | {f'{ref[n]:.6f}' if n is not None else ''} | {len(G)} | "
                    f"{len(G) - len(ok)} | {bp} | {len(g)} | {f'{bs:+.3e}' if bs is not None else ''} | "
                    f"{sum(g) / max(h, 1e-9):.3e} | {len(D) or ''} | {pm} | {f'{med(D):+.3e}' if D else ''} | "
-                   f"{f'{med(og):+.3e}' if og else ''} |")
+                   f"{f'{med(og):+.3e}' if og else ''} | {ko or ''} | "
+                   f"{f'{GO[0]:+.3e} / {med(GO):+.3e}' if GO else ''} |")
     out += [''] + [f'  {a}: ' + (f'dn={d}: ' if d else '') + c for a, (d, c) in sorted(chain.items(), key=lambda x: (x[0] != 'ctl', x[0]))]
     return '\n'.join(out)
 
