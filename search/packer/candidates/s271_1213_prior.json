@@ -1,0 +1,149 @@
+{
+ "store_id": 4039233,
+ "s": 16.948940028371126,
+ "sources": [
+  "candidate:s271_1204 (ours)",
+  "kaggle:alessandrodaldossi__a-few-hints-from-1000-square-packings__submission (alessandrodaldossi)",
+  "kaggle:areebbb__squares-in-squares-where-the-last-gaps-hide__submission (areebbb)",
+  "kaggle:dennis6886__squares-in-squares-verified-packing-lab__submission (dennis6886)",
+  "kaggle:evgendvorkin__squares-in-squares-deep-eda-analogies__submission (evgendvorkin)",
+  "kaggle:jazivxt__boxed-in-sub__submission (jazivxt)",
+  "kaggle:kirilltym__22-0748-cpu-cuda-mps-eda-gap-proof__float64_roundtrip (kirilltym)",
+  "kaggle:kirilltym__22-0748-cpu-cuda-mps-eda-gap-proof__submission (kirilltym)",
+  "kaggle:leoprovorov__room-for-one-more-lb-22-07436__submission (leoprovorov)",
+  "kaggle:penguin069__squares-certified-842-dec09__effective_pandas_roundtrip (penguin069)",
+  "kaggle:penguin069__squares-certified-842-dec09__submission (penguin069)",
+  "kaggle:penguin069__squares-certified-periodic-weld-tight-dec08__effective_pandas_roundtrip (penguin069)",
+  "kaggle:penguin069__squares-certified-periodic-weld-tight-dec08__submission (penguin069)",
+  "kaggle:penguin069__squares-certified-two-packings-dec08__effective_pandas_roundtrip (penguin069)",
+  "kaggle:penguin069__squares-certified-two-packings-dec08__submission (penguin069)",
+  "kaggle:proamari__anatomy-of-the-best-packings-lb-22-07304__submission (proamari)",
+  "kaggle:qiuqiuh__squares-in-squares-contact-audit-joint-slp__submission (qiuqiuh)",
+  "kaggle:sigmaborov__squares-in-squares-certified-contact-polish__frozen_public_baseline (sigmaborov)",
+  "kaggle:sigmaborov__squares-in-squares-certified-contact-polish__submission (sigmaborov)",
+  "kaggle:windnict__humanitarian-aid-for-indians-22-07332161174874__submission (windnict)",
+  "pending:#1135 (Evan Daniel (evand))",
+  "register (Evan Daniel)",
+  "later copies of the same minimum: store ids [4062264, 4063224, 4062039, 4062848]"
+ ],
+ "ok": true,
+ "S_exact": "16.94894002837112514646061167733900677653579027257036427416372191",
+ "S_cert": "16.948940028371125146630101077623",
+ "checkers": {
+  "verify_cert": {
+   "ok": true,
+   "line": "VALID: s(n) <= S"
+  },
+  "verify_cert2": {
+   "ok": true,
+   "line": "VALID: 271 closed unit squares pairwise disjoint inside the open box of side 16.948940028371126232 (637 close pairs checked)"
+  }
+ },
+ "optimality": {
+  "kkt": true,
+  "newton_converged": true,
+  "released_pairs": 0,
+  "min_lambda": 1.3628800262539607e-06,
+  "status": "local minimum of S, strict modulo 44 exact flat motions (PD on the rest of null(J_A)); the configuration is not isolated",
+  "flat_motions": 44,
+  "flat_realised": 44.0,
+  "flat_residual": 9.932845096091601e-61,
+  "negative_eigs": 0,
+  "corner_corner": 183,
+  "vv_milp_dS": 0.0,
+  "rattlers": 2,
+  "min_pair": 9.999999999999992e-21,
+  "min_wall": 5e-21
+ },
+ "regularized": {
+  "ok": true,
+  "S_exact": "16.9489400283711251464606116773390067765357902725703642741637",
+  "S_cert": "16948940028371125146630101077623/1000000000000000000000000000000",
+  "groups": [
+   25,
+   23
+  ],
+  "level": 2,
+  "level_text": "same packing: traversable without expansion (angle moves path-checked; slides by construction)",
+  "checkers": {
+   "verify_cert": {
+    "ok": true,
+    "line": "VALID: s(n) <= S"
+   },
+   "verify_cert2": {
+    "ok": true,
+    "line": "VALID: 271 closed unit squares pairwise disjoint inside the open box of side 16.948940028371126232 (575 close pairs checked)"
+   }
+  }
+ },
+ "verdict": "distinct minimum",
+ "difference": {
+  "side_gap": 0.0011531372075843649,
+  "matching_distance_regularized": 0.5518367483913984,
+  "symmetry": 4,
+  "moved_gt_1e4": 258,
+  "moved_gt_1e2": 183,
+  "moved_gt_1e1": 164,
+  "moved_gt_1e1_all": 172,
+  "max_move": 1.1577250424460417,
+  "max_move_all": 1.1577250424460417,
+  "max_angle_change": 41.95981007726641,
+  "rattler_status_swaps": 9,
+  "shared_angles": [],
+  "ours_only_angles": [
+   "10.3737",
+   "23.7712",
+   "23.8172",
+   "23.8583",
+   "24.3954",
+   "24.6581",
+   "24.6759",
+   "24.7414",
+   "25.0579",
+   "25.1805",
+   "25.6040",
+   "25.7268",
+   "26.1463",
+   "26.1643",
+   "26.4357",
+   "28.8853",
+   "33.7907",
+   "33.8008"
+  ],
+  "prior_only_angles": [
+   "0.8760",
+   "21.8566",
+   "22.0826",
+   "22.9823",
+   "23.3226",
+   "23.4352",
+   "23.4841",
+   "24.8085",
+   "25.0627",
+   "25.2487",
+   "26.8655",
+   "27.5675",
+   "27.5995",
+   "27.7812",
+   "27.8577",
+   "28.7651",
+   "29.7938",
+   "29.9174",
+   "3.0221",
+   "31.5948",
+   "31.9288",
+   "33.8711"
+  ],
+  "contacts": {
+   "symmetry": 4,
+   "edges_ours": 568,
+   "edges_prior": 578,
+   "shared": 386,
+   "ours_only": 182,
+   "prior_only": 192,
+   "rattlers_ours": 7,
+   "rattlers_prior": 2,
+   "rattlers_shared": 0
+  }
+ }
+}
