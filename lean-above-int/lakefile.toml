@@ -1,0 +1,19 @@
+name = "above-int"
+version = "0.1.0"
+keywords = ["math"]
+defaultTargets = ["AboveInt"]
+
+[leanOptions]
+pp.unicode.fun = true
+relaxedAutoImplicit = false
+weak.linter.mathlibStandardSet = true
+weak.linter.style.header = false
+maxSynthPendingDepth = 3
+
+[[require]]
+name = "square-packing"
+git = "https://github.com/Hakkush-07/square-packing"
+rev = "c2dc51229059d76aeb5e8c160b482a58194250c3"
+
+[[lean_lib]]
+name = "AboveInt"
