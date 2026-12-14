@@ -2,9 +2,10 @@
 
 * site/www/k2c/data/fang-pieces.json: Fang's 18 gluing pieces (certificates/fang-gluing/inputs/*.cert, exact
   rationals) as display floats: {name: {n, W, H, sq: [[x, y, t], ...]}}, centre (x, y), t = tan(theta/2).
-* site/www/k2c/data/best-known.json: per k, the largest n <= k^2 with a known packing in side < k, from the packing
-  store's frontier table (register and issue-reported entries), with finder and source.  Shown on the page only as
-  a reference mark: these packings are not drawn there.
+* site/www/k2c/data/best-known.json: per k <= 48, the largest n <= k^2 with a published packing in side < k that
+  the packing store holds (register, issues, public repositories and notebooks), with finder and source; `claim`
+  where a published side with no packing behind it reaches further.  Shown on the page only as a reference mark:
+  these packings are not drawn there.
 
   python3 search/ryu/explorer_data.py
 """
@@ -37,19 +38,40 @@ def pieces():
     return out
 
 
-def best_known(kmax=100):
-    db = sqlite3.connect(f'file:{STORE}?mode=ro', uri=True)
-    best = {}
-    for n, s, src, pend, finder, ref in db.execute('select n, s, source, pending, finder, ref from frontier'):
-        if n not in best or s < best[n][0]:
-            best[n] = (s, src, pend, finder, ref)
+def source_kind(src):
+    """a neutral label for where a packing was published"""
+    src = src or ''
+    if src == 'register':
+        return 'register'
+    if src.startswith('pending:#'):
+        return 'jlevy/squares ' + src[len('pending:'):]
+    if src.startswith('watch:'):
+        return 'repo ' + src[len('watch:'):]
+    if src.endswith('-perpuzzle'):
+        return 'public leaderboard (side only)'
+    return 'public notebook' if ':' in src else src
+
+
+def best_known(kmax=48):
+    """per k: the largest n <= k^2 with a published packing in side < k that the store holds and has checked
+    (Store.public_best), and, where a published side with no packing behind it reaches further, that claim too"""
+    sys.path.insert(0, os.path.join(ROOT, 'search/packer'))
+    from pk.store import Store
+    S = Store(STORE) if 'PK_STORE' in os.environ else Store()
+    pub, fr = S.public_best(), S.frontier()
     out = {}
     for k in range(2, kmax + 1):
-        ns = [n for n in best if (k - 1) ** 2 < n <= k * k and best[n][0] < k - 1e-9]
-        if ns:
-            n = max(ns)
-            s, src, pend, finder, ref = best[n]
-            out[k] = dict(n=n, c=k * k - n, s=s, finder=finder, source=src, registered=src == 'register')
+        ns = [n for n in pub if (k - 1) ** 2 < n <= k * k and pub[n][0] < k - 1e-9]
+        if not ns:
+            continue
+        n = max(ns)
+        s, _pid, src, finder = pub[n]
+        out[k] = dict(n=n, c=k * k - n, s=s, finder=finder, source=source_kind(src), registered=src == 'register')
+        cl = [m for m in fr if n < m <= k * k and fr[m]['s'] < k - 1e-9]
+        if cl:
+            m = max(cl)
+            out[k]['claim'] = dict(n=m, c=k * k - m, s=fr[m]['s'], finder=fr[m]['finder'],
+                                   source=source_kind(fr[m]['source']))
     return out
 
 

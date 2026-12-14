@@ -2,7 +2,7 @@
 "3": {
 "n": 5,
 "c": 4,
-"s": 2.70710678118654,
+"s": 2.7071067811865475,
 "finder": "Frits Göbel",
 "source": "register",
 "registered": true
@@ -10,7 +10,7 @@
 "4": {
 "n": 11,
 "c": 5,
-"s": 3.87708359002281,
+"s": 3.877083590022814,
 "finder": "Walter Trump",
 "source": "register",
 "registered": true
@@ -18,7 +18,7 @@
 "5": {
 "n": 19,
 "c": 6,
-"s": 4.88561808316412,
+"s": 4.885618083164127,
 "finder": "Robert Wainwright",
 "source": "register",
 "registered": true
@@ -26,7 +26,7 @@
 "6": {
 "n": 29,
 "c": 7,
-"s": 5.93383346267692,
+"s": 5.93383346267693,
 "finder": "Thomas Schadt",
 "source": "register",
 "registered": true
@@ -34,7 +34,7 @@
 "7": {
 "n": 41,
 "c": 8,
-"s": 6.9266930944688,
+"s": 6.926693094468802,
 "finder": "Thomas Schadt",
 "source": "register",
 "registered": true
@@ -42,7 +42,7 @@
 "8": {
 "n": 55,
 "c": 9,
-"s": 7.94577100750391,
+"s": 7.945771007503913,
 "finder": "Thomas Schadt",
 "source": "register",
 "registered": true
@@ -50,49 +50,49 @@
 "9": {
 "n": 71,
 "c": 10,
-"s": 8.94407155757031,
+"s": 8.944071557570316,
 "finder": "Thomas Schadt",
 "source": "register",
 "registered": true
 },
 "10": {
-"n": 89,
-"c": 11,
-"s": 9.94974746830583,
-"finder": "Evert Stenlund",
+"n": 90,
+"c": 10,
+"s": 9.99403876658287,
+"finder": "jazivxt",
 "source": "register",
 "registered": true
 },
 "11": {
 "n": 110,
 "c": 11,
-"s": 10.996783396631592,
-"finder": "Mishapolk",
-"source": "pending:#593",
+"s": 10.996783396471557,
+"finder": "leonidkononenko",
+"source": "public notebook",
 "registered": false
 },
 "12": {
 "n": 132,
 "c": 12,
-"s": 11.98568019884581,
-"finder": "Evan Daniel (evand)",
-"source": "pending:#489",
-"registered": false
+"s": 11.976048383603407,
+"finder": "Joost de Winter",
+"source": "register",
+"registered": true
 },
 "13": {
-"n": 156,
-"c": 13,
-"s": 12.979165853834276,
-"finder": "Mishapolk",
-"source": "pending:#593",
-"registered": false
+"n": 157,
+"c": 12,
+"s": 12.993302611343223,
+"finder": "Joost de Winter",
+"source": "register",
+"registered": true
 },
 "14": {
-"n": 182,
-"c": 14,
-"s": 13.97409071312144,
-"finder": "Mishapolk",
-"source": "pending:#593",
+"n": 183,
+"c": 13,
+"s": 13.999580178736252,
+"finder": "Evan Daniel (evand)",
+"source": "jlevy/squares #680",
 "registered": false
 },
 "15": {
@@ -108,199 +108,305 @@
 "c": 15,
 "s": 15.98711709515024,
 "finder": "Mishapolk",
-"source": "pending:#593",
+"source": "jlevy/squares #593",
 "registered": false
 },
 "17": {
 "n": 273,
 "c": 16,
-"s": 16.983925962650403,
-"finder": "Mishapolk",
-"source": "pending:#593",
+"s": 16.97811936343011,
+"finder": "Evan Daniel (evand)",
+"source": "jlevy/squares #1135",
 "registered": false
 },
 "18": {
 "n": 308,
 "c": 16,
-"s": 17.998269879526255,
+"s": 17.995554047372813,
 "finder": "Evan Daniel (evand)",
-"source": "pending:#489",
+"source": "jlevy/squares #1135",
 "registered": false
 },
 "19": {
 "n": 344,
 "c": 17,
-"s": 18.99374187292,
-"finder": "Francisco Couzo (franciscouzo)",
-"source": "pending:#561",
+"s": 18.990734034419752,
+"finder": "lightningv08",
+"source": "public notebook",
 "registered": false
 },
 "20": {
 "n": 382,
 "c": 18,
-"s": 19.987621153966,
-"finder": "Francisco Couzo (franciscouzo)",
-"source": "pending:#670",
+"s": 19.985878889883114,
+"finder": "kalidenaiarys",
+"source": "public notebook",
 "registered": false
 },
 "21": {
-"n": 422,
-"c": 19,
-"s": 20.984021832955,
-"finder": "Francisco Couzo (franciscouzo)",
-"source": "pending:#670",
+"n": 423,
+"c": 18,
+"s": 20.993713391736932,
+"finder": "alexchilton",
+"source": "public notebook",
 "registered": false
 },
 "22": {
-"n": 464,
-"c": 20,
-"s": 21.988813022694,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"n": 465,
+"c": 19,
+"s": 21.990521507873318,
+"finder": "dennis6886",
+"source": "public notebook",
 "registered": false
 },
 "23": {
-"n": 509,
-"c": 20,
-"s": 22.994328036438,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"n": 510,
+"c": 19,
+"s": 22.997127444695746,
+"finder": "alexchilton",
+"source": "public notebook",
 "registered": false
 },
 "24": {
-"n": 555,
-"c": 21,
-"s": 23.993653790591,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"n": 556,
+"c": 20,
+"s": 23.995460351142686,
+"finder": "kalidenaiarys",
+"source": "public notebook",
 "registered": false
 },
 "25": {
-"n": 603,
-"c": 22,
-"s": 24.995268064197,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
-"registered": false
+"n": 604,
+"c": 21,
+"s": 24.991110559840457,
+"finder": "kalidenaiarys",
+"source": "public notebook",
+"registered": false,
+"claim": {
+"n": 605,
+"c": 20,
+"s": 24.99912593654495,
+"finder": "Cats and boxes 😼",
+"source": "public leaderboard (side only)"
+}
 },
 "26": {
-"n": 654,
-"c": 22,
-"s": 25.996103908965,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"n": 655,
+"c": 21,
+"s": 25.997197811899518,
+"finder": "dennis6886",
+"source": "public notebook",
 "registered": false
 },
 "27": {
-"n": 706,
-"c": 23,
-"s": 26.998712100405,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"n": 707,
+"c": 22,
+"s": 26.99512514483783,
+"finder": "malyshevdanil",
+"source": "public notebook",
 "registered": false
 },
 "28": {
-"n": 760,
-"c": 24,
-"s": 27.995949340329,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
-"registered": false
+"n": 761,
+"c": 23,
+"s": 27.989487094550906,
+"finder": "kalidenaiarys",
+"source": "public notebook",
+"registered": false,
+"claim": {
+"n": 762,
+"c": 22,
+"s": 27.995547022329074,
+"finder": "Cats and boxes 😼",
+"source": "public leaderboard (side only)"
+}
 },
 "29": {
-"n": 817,
-"c": 24,
-"s": 28.998352177961,
-"finder": "Francisco Couzo (franciscouzo)",
-"source": "pending:#672",
-"registered": false
+"n": 818,
+"c": 23,
+"s": 28.994013031114434,
+"finder": "lightningv08",
+"source": "public notebook",
+"registered": false,
+"claim": {
+"n": 819,
+"c": 22,
+"s": 28.99974838857453,
+"finder": "Cats and boxes 😼",
+"source": "public leaderboard (side only)"
+}
 },
 "30": {
-"n": 875,
-"c": 25,
-"s": 29.998783733108,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"n": 877,
+"c": 23,
+"s": 29.998865135043722,
+"finder": "kalidenaiarys",
+"source": "public notebook",
 "registered": false
 },
 "31": {
-"n": 935,
-"c": 26,
-"s": 30.995336946282,
-"finder": "Francisco Couzo (franciscouzo)",
-"source": "pending:#672",
+"n": 937,
+"c": 24,
+"s": 30.99975132858237,
+"finder": "areebbb",
+"source": "public notebook",
 "registered": false
 },
 "32": {
-"n": 998,
-"c": 26,
-"s": 31.998349747355,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
-"registered": false
+"n": 999,
+"c": 25,
+"s": 31.995043162706445,
+"finder": "lucifer19",
+"source": "public notebook",
+"registered": false,
+"claim": {
+"n": 1000,
+"c": 24,
+"s": 31.996998725105293,
+"finder": "Cats and boxes 😼",
+"source": "public leaderboard (side only)"
+}
 },
 "33": {
 "n": 1061,
 "c": 28,
-"s": 32.996048342114,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"s": 32.995681173929775,
+"finder": "Mishapolk",
+"source": "jlevy/squares #719",
 "registered": false
 },
 "34": {
 "n": 1128,
 "c": 28,
-"s": 33.998294117981,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"s": 33.9972722117471,
+"finder": "Mishapolk",
+"source": "jlevy/squares #719",
 "registered": false
 },
 "35": {
 "n": 1196,
 "c": 29,
-"s": 34.998294118334,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"s": 34.996695171275924,
+"finder": "Mishapolk",
+"source": "jlevy/squares #719",
 "registered": false
 },
 "36": {
 "n": 1266,
 "c": 30,
-"s": 35.996046404219,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"s": 35.99517189899562,
+"finder": "lollipoll",
+"source": "repo franciscouzo/square-packing@712c6a6",
 "registered": false
 },
 "37": {
 "n": 1339,
 "c": 30,
-"s": 36.997865207179,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"s": 36.99724337711512,
+"finder": "Mishapolk",
+"source": "jlevy/squares #719",
 "registered": false
 },
 "38": {
 "n": 1413,
 "c": 31,
-"s": 37.999463832123,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"s": 37.99871331866723,
+"finder": "Mishapolk",
+"source": "jlevy/squares #719",
 "registered": false
 },
 "39": {
 "n": 1489,
 "c": 32,
-"s": 38.997600184483,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"s": 38.99729849081238,
+"finder": "Mishapolk",
+"source": "jlevy/squares #719",
 "registered": false
 },
 "40": {
 "n": 1568,
 "c": 32,
-"s": 39.999336626159,
-"finder": "Joost de Winter (JoostdeWinter)",
-"source": "pending:#666",
+"s": 39.99867046932308,
+"finder": "Mishapolk",
+"source": "jlevy/squares #719",
+"registered": false
+},
+"41": {
+"n": 1648,
+"c": 33,
+"s": 40.99887433385693,
+"finder": "lollipoll",
+"source": "repo franciscouzo/square-packing@712c6a6",
+"registered": false
+},
+"42": {
+"n": 1729,
+"c": 35,
+"s": 41.99887433385693,
+"finder": "lollipoll",
+"source": "repo franciscouzo/square-packing@712c6a6",
+"registered": false
+},
+"43": {
+"n": 1812,
+"c": 37,
+"s": 42.99760018387594,
+"finder": "lollipoll",
+"source": "repo franciscouzo/square-packing@5a299b4",
+"registered": false,
+"claim": {
+"n": 1813,
+"c": 36,
+"s": 42.992495,
+"finder": "Mohsen Karimi (mohsensbu-jpg)",
+"source": "jlevy/squares #799"
+}
+},
+"44": {
+"n": 1899,
+"c": 37,
+"s": 43.999336623226235,
+"finder": "lollipoll",
+"source": "repo franciscouzo/square-packing@5a299b4",
+"registered": false
+},
+"45": {
+"n": 1986,
+"c": 39,
+"s": 44.99760018387833,
+"finder": "lollipoll",
+"source": "repo franciscouzo/square-packing@5a299b4",
+"registered": false,
+"claim": {
+"n": 1987,
+"c": 38,
+"s": 44.985304,
+"finder": "Mohsen Karimi (mohsensbu-jpg)",
+"source": "jlevy/squares #799"
+}
+},
+"46": {
+"n": 2076,
+"c": 40,
+"s": 45.99755024000874,
+"finder": "lollipoll",
+"source": "repo franciscouzo/square-packing@5a299b4",
+"registered": false
+},
+"47": {
+"n": 2168,
+"c": 41,
+"s": 46.99480164250741,
+"finder": "Mishapolk",
+"source": "repo Mishapolk/square-packing-records@b637e6c",
+"registered": false
+},
+"48": {
+"n": 2263,
+"c": 41,
+"s": 47.99914200736944,
+"finder": "lollipoll",
+"source": "repo franciscouzo/square-packing@712c6a6",
 "registered": false
 }
 }
