@@ -301,3 +301,24 @@ additionally trivial as a perfect square.
   our families 16 (8 of them k^2 - 4, awaiting), chelokot 8, perfect squares 8, wand125 5.
   The leaderboard's floor chains now order 2026 entries by date (they were ordered by value within a year, which put
   Karakuş's 2026-09-29 general bound ahead of floors from August and early September).
+- 2026-12-13, **register bounds merged** by `tools/lower_bounds_register.py` (new; idempotent).  For every n <= 324 it
+  reads jlevy/squares' `verified_lower_bound` and `reported_lower_bound` (case files in the store's clone
+  `search/packer/runs/jlevy`, at `c864f80db`, 2026-12-13) and adds a history entry for each value the table lacked,
+  with the register's provenance: who (`proved_by`, or the people the register names for the evidence's source key),
+  the source's date, the jlevy/squares issue it names (else the case page), the register's title for the source, its
+  T-numbers and evidence ids.  Verified bounds are `preprint` with `register: 'verified'`; reported-only bounds are
+  `preprint` with `reported: true` (never `best`), as before.  Entries it adds carry `added_by`.  `best` is recomputed
+  with `lower_bounds_324.best_of` and replaced only where the value rose.  227 entries added (verified: Joost de Winter
+  105, Benjamin Greff 3, wand125 2, unnir, Michael Lingzhi Li, wlo2, Mohsen Khalili and Sara Gharabaghi, Jiahao He 1
+  each; the rest reported); `best` rose at 114 n.  New exact values: s(44) = 7 (Khalili and Gharabaghi), s(76) = 9 and
+  s(95) = 10 (Greff), s(27) = 5 + √2/2 (wlo2, after Michael Lingzhi Li).  New source keys: deWinter2026,
+  KhaliliGharabaghi2026, Greff2026, wlo2_2026, Li2026, MiraCult2026, Jatloe2026, unnir2026, He2026 (people in
+  `data/people.yaml`); the register's Hosono is wand125 and its Overbeck is Kleddamag, so those use the existing keys.
+  Still awaiting: T-081 (s(k^2 - 4) = k) is V0/C1 on the register, so n = 117, 140, ..., 320 keep their `awaiting`
+  entries.  At n = 96 the register's verified 10 is Greff's s(95) = 10 carried up, entered as a Greff entry; `best`
+  keeps our earlier entry (tie, earliest).  Nothing is carried by monotonicity here, as before; the register's
+  verified values are not monotone either, so `best` now drops from n - 1 to n at 116, 126, 127, 139, 149, 150, 164,
+  191, 220, 251, 284, 319 (larger n inherit the smaller n's bound; not entered).
+  Re-run (from `site/`, after `pk.py sync-register`): `python3 tools/lower_bounds_register.py` (`--dry-run` to see
+  what it would add), then `./build.sh bounds` and `./build.sh credits`.  `tools/lower_bounds_324.py` rewrites
+  n = 101..324 and drops these entries: run the register tool again after it.

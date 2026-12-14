@@ -38,7 +38,7 @@ stead:       {name: Tej Stead, aliases: [Tej Stead]}
 loyd:        {name: Jake Loyd, aliases: [Jake Loyd]}
 wang:        {name: Ruilin Wang, aliases: [Ruilin Wang]}
 hmbelvedere: {name: hmbelvedere, aliases: [hmbelvedere.com, hmbelvedere]}
-dewinter:    {name: Joost de Winter, handle: JoostdeWinter, aliases: [Joost de Winter]}
+dewinter:    {name: Joost de Winter, handle: JoostdeWinter, aliases: [Joost de Winter], sources: [deWinter2026]}
 
 # --- 2026 postings (jlevy/squares issues; `handle` = GitHub login: search/packer/pk/people.py credits a login by
 #     the entry with that handle, else by its GitHub profile name) ---
@@ -73,3 +73,16 @@ chelokot:    {name: chelokot, handle: chelokot, aliases: [chelokot], sources: [c
 queuingtheory: {name: Queuingtheorydotcom, handle: Queuingtheorydotcom, aliases: [Queuingtheorydotcom], sources: [Queuingtheorydotcom2026]}
 karakus:     {name: Hakan Karakuş, aliases: [Hakan Karakuş, H. Karakus], sources: [Karakus2026]}
 squarepacker: {name: Ryu Sungjoon, handle: squarepacker, aliases: [Ryu Sungjoon, squarepacker], sources: [squarepacker2026]}
+# --- lower bounds merged from jlevy/squares' register (tools/lower_bounds_register.py, 2026-12-13) ---
+khalili:     {name: Mohsen Khalili, aliases: [Mohsen Khalili], sources: [KhaliliGharabaghi2026]}
+gharabaghi:  {name: Sara Gharabaghi, aliases: [Sara Gharabaghi], sources: [KhaliliGharabaghi2026]}
+greff:       {name: Benjamin Greff, handle: bengreff, aliases: [Benjamin Greff], sources: [Greff2026]}
+wlo2:        {name: wlo2, handle: wlo2, aliases: [wlo2], sources: [wlo2_2026]}
+mlli:        {name: Michael Lingzhi Li, handle: MichaelLLi, aliases: [Michael Lingzhi Li], sources: [Li2026]}
+miracult:    {name: Mira Cult, handle: Mira-Cult, aliases: [Mira Cult], sources: [MiraCult2026]}
+jatloe:      {name: Jatloe, aliases: [Jatloe], sources: [Jatloe2026]}
+gurevitch:   {name: Gurevitch, aliases: [Gurevitch], sources: [Jatloe2026]}
+lewis:       {name: Lewis, aliases: [Lewis], sources: [Jatloe2026]}
+ahmed:       {name: Ahmed, aliases: [Ahmed], sources: [Jatloe2026]}
+unnir:       {name: unnir, handle: unnir, note: Numaro, aliases: [unnir], sources: [unnir2026]}
+jiahaohe:    {name: Jiahao He, note: Grotex, aliases: [Jiahao He], sources: [He2026]}

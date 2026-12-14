@@ -16,6 +16,7 @@ Past 100 there are no per-n proofs in the literature; every floor is a general b
 gap / claimed / reported, ties to the earliest (then the more specific), as for n <= 100.
 
 Idempotent: rewrites n = 101..324 and leaves n <= 100 alone.  Run from site/:  python3 tools/lower_bounds_324.py
+It drops the entries tools/lower_bounds_register.py merged from the register: run that one again afterwards.
 """
 import json, math, os, sys
 import yaml

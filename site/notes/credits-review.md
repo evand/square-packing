@@ -73,6 +73,7 @@ file) or the parser.
   - lower 3.968616 (2026, preprint): Evan Daniel
   - lower 3.970200 (2026, preprint): Joshua Levy
   - lower 3.971500 (2026, preprint): Ryu Sungjoon
+  - lower 3.971600 (2026, preprint): unnir
 
 ## 13
 - **grid** ? → now, s = 4.000000000: grid. _grid packing_
@@ -125,6 +126,7 @@ file) or the parser.
   - lower 4.679000 (2026, preprint): Joshua Levy
   - lower 4.695000 (2026, preprint): wand125
   - lower 4.705000 (2026, preprint): wand125
+  - lower 4.705333 (2026, preprint): Joost de Winter
 
 ## 19
 - **found** 1979-02 → 1979-02, s = 4.942809042: Frits Göbel. _Found by Frits Göbel in early 1979._
@@ -138,6 +140,7 @@ file) or the parser.
   - lower 4.800000 (2026, preprint): Joshua Levy
   - lower 4.817500 (2026, preprint): wand125
   - lower 4.825000 (2026, preprint): wand125
+  - lower 4.827518 (2026, preprint): Joost de Winter
 
 ## 20
 - **grid** ? → now, s = 5.000000000: grid. _grid packing_
@@ -146,6 +149,7 @@ file) or the parser.
   - lower 4.850000 (2026, preprint): Joshua Levy
   - lower 4.897500 (2026, preprint): wand125
   - lower 4.905000 (2026, preprint): wand125
+  - lower 4.912744 (2026, preprint): Joost de Winter
 
 ## 21
 - **grid** ? → now, s = 5.000000000: grid. _grid packing_
@@ -182,6 +186,7 @@ file) or the parser.
   - lower 5.508000 (2026, preprint): tokoharu
   - lower 5.532500 (2026, preprint): wand125
   - lower 5.545000 (2026, preprint): wand125
+  - lower 5.565000 (2026, preprint): Michael Lingzhi Li
 
 ## 27
 - **found** 1979-02 → now, s = 5.707106781: Frits Göbel. _Found by Frits Göbel in early 1979._
@@ -190,6 +195,7 @@ file) or the parser.
   - lower 5.600000 (2026, preprint): wand125
   - lower 5.635000 (2026, preprint): wand125
   - lower 5.643500 (2026, preprint): wand125
+  - lower 5.707107 (2026, preprint): wlo2
 
 ## 28
 - **found** 1979-02 → 2025-12, s = 5.828427125: Frits Göbel. _Found by Frits Göbel in early 1979._
@@ -199,6 +205,7 @@ file) or the parser.
   - lower 5.600000 (2026, preprint): wand125
   - lower 5.722500 (2026, preprint): wand125
   - lower 5.735000 (2026, preprint): wand125
+  - lower 5.742500 (2026, preprint): wand125
 
 ## 29
 - **found** 1997 → 1998, s = 5.966498312: Erich Friedman. _Found by Erich Friedman in 1997._
@@ -209,18 +216,21 @@ file) or the parser.
   - lower 5.710000 (2026, preprint): tokoharu
   - lower 5.797500 (2026, preprint): wand125
   - lower 5.810000 (2026, preprint): wand125
+  - lower 5.820650 (2026, preprint): Joost de Winter
 
 ## 30
 - **grid** ? → now, s = 6.000000000: grid. _grid packing_
   - lower 5.710000 (2026, preprint): tokoharu
   - lower 5.875000 (2026, preprint): wand125
   - lower 5.883500 (2026, preprint): wand125
+  - lower 5.893390 (2026, preprint): Joost de Winter
 
 ## 31
 - **grid** ? → now, s = 6.000000000: grid. _grid packing_
   - lower 5.710000 (2026, preprint): tokoharu
   - lower 5.920000 (2026, preprint): wand125
   - lower 5.952500 (2026, preprint): wand125
+  - lower 5.978241 (2026, preprint): Joost de Winter
 
 ## 32
 - **grid** ? → now, s = 6.000000000: grid. _grid packing_
@@ -254,12 +264,14 @@ file) or the parser.
   - (nonrecord) 2004-04 Thierry Gensane, Philippe Ryckelynck
   - lower 6.090170 (2026, preprint): Hakan Karakuş
   - lower 6.440000 (2026, preprint): wand125
+  - lower 6.497860 (2026, preprint): Joost de Winter
 
 ## 38
 - **found** 1979-02 → now, s = 6.707106781: Frits Göbel. _Found by Frits Göbel in early 1979._
   - (alternative) 2005 David W. Cantrell
   - lower 6.178908 (2026, preprint): Hakan Karakuş
   - lower 6.545000 (2026, preprint): wand125
+  - lower 6.577900 (2026, preprint): Joost de Winter
 
 ## 39
 - **found** 1979-02 → 1997, s = 6.828427125: Frits Göbel. _Found by Frits Göbel in early 1979._
@@ -273,6 +285,7 @@ file) or the parser.
   - lower 6.500000 (2026, preprint): wand125
   - lower 6.635000 (2026, preprint): wand125
   - lower 6.650000 (2026, preprint): wand125
+  - lower 6.663470 (2026, preprint): Joost de Winter
 
 ## 40
 - **found** 1979-02 → now, s = 6.828427125: Frits Göbel. _Found by Frits Göbel in early 1979._
@@ -280,6 +293,7 @@ file) or the parser.
   - lower 6.700000 (2026, preprint): wand125
   - lower 6.708540 (2026, preprint): Guzhou0806
   - lower 6.715816 (2026, preprint): Guzhou0806
+  - lower 6.735360 (2026, preprint): Joost de Winter
 
 ## 41
 - **found** 1979 → 2005-10, s = 6.949747468: Charles F. Cottingham. _Found by Charles F. Cottingham in 1979._
@@ -294,6 +308,7 @@ file) or the parser.
   - lower 6.500000 (2026, preprint): wand125
   - lower 6.760000 (2026, preprint): wand125
   - lower 6.775000 (2026, preprint): wand125
+  - lower 6.802880 (2026, preprint): Joost de Winter
 
 ## 42
 - **grid** ? → now, s = 7.000000000: grid. _grid packing_
@@ -306,12 +321,14 @@ file) or the parser.
   - lower 6.603278 (2026, preprint): Hakan Karakuş
   - lower 6.887500 (2026, preprint): wand125
   - lower 6.907500 (2026, preprint): wand125
+  - lower 6.942900 (2026, preprint): Joost de Winter
 
 ## 44
 - **grid** ? → now, s = 7.000000000: grid. _grid packing_
   - lower 6.684658 (2026, preprint): Hakan Karakuş
   - lower 6.942500 (2026, preprint): wand125
   - lower 6.972500 (2026, preprint): wand125
+  - lower 7.000000 (2026, preprint): Mohsen Khalili, Sara Gharabaghi
 
 ## 45
 - **grid** ? → now, s = 7.000000000: grid. _grid packing_
@@ -345,6 +362,7 @@ file) or the parser.
   - (refined) ? David Ellsworth
   - (alternative) 1997 Erich Friedman
   - lower 7.400000 (2026, preprint): wand125
+  - lower 7.417050 (2026, preprint): Joost de Winter
 
 ## 51
 - **found** 1979-02 → 2009-07, s = 7.707106781: Frits Göbel. _Found by Frits Göbel in early 1979._
@@ -361,6 +379,7 @@ file) or the parser.
   - (refined) 2026-01 David Ellsworth
   - lower 7.400000 (2026, preprint): wand125
   - lower 7.470000 (2026, preprint): wand125
+  - lower 7.527790 (2026, preprint): Joost de Winter
 
 ## 52
 - **found** 1979-02 → now, s = 7.707106781: Frits Göbel. _Found by Frits Göbel in early 1979._
@@ -368,6 +387,7 @@ file) or the parser.
   - lower 7.380000 (2026, preprint): wand125
   - lower 7.535000 (2026, preprint): wand125
   - lower 7.550000 (2026, preprint): wand125
+  - lower 7.562750 (2026, preprint): Joost de Winter
 
 ## 53
 - **found** 1980-02 → 2002-09, s = 7.828427125: Evert Stenlund. _Found by Evert Stenlund in early 1980, by adding an "L" to the s(40) found by Frits Göbel in early 1979._
@@ -378,6 +398,7 @@ file) or the parser.
   - lower 7.380000 (2026, preprint): wand125
   - lower 7.607500 (2026, preprint): wand125
   - lower 7.627500 (2026, preprint): wand125
+  - lower 7.637997 (2026, preprint): Joost de Winter
 
 ## 54
 - **found** 1980-02 → 1997, s = 7.914213562: Evert Stenlund. _Found by Evert Stenlund in early 1980._
@@ -388,6 +409,7 @@ file) or the parser.
   - lower 7.373864 (2026, preprint): Hakan Karakuş
   - lower 7.672500 (2026, preprint): wand125
   - lower 7.685000 (2026, preprint): wand125
+  - lower 7.696753 (2026, preprint): Joost de Winter
 
 ## 55
 - **found** 2002-08 → 2026-01, s = 7.987011990: David W. Cantrell. _Found by David W. Cantrell in August 2002._
@@ -400,24 +422,28 @@ file) or the parser.
   - lower 7.540000 (2026, preprint): wand125
   - lower 7.712500 (2026, preprint): wand125
   - lower 7.728000 (2026, preprint): wand125
+  - lower 7.746686 (2026, preprint): Joost de Winter
 
 ## 56
 - **grid** ? → now, s = 8.000000000: grid. _grid packing_
   - lower 7.620000 (2026, preprint): wand125
   - lower 7.782500 (2026, preprint): wand125
   - lower 7.802500 (2026, preprint): wand125
+  - lower 7.821049 (2026, preprint): Joost de Winter
 
 ## 57
 - **grid** ? → now, s = 8.000000000: grid. _grid packing_
   - lower 7.588723 (2026, preprint): Hakan Karakuş
   - lower 7.782500 (2026, preprint): wand125
   - lower 7.872500 (2026, preprint): wand125
+  - lower 7.887334 (2026, preprint): Joost de Winter
 
 ## 58
 - **grid** ? → now, s = 8.000000000: grid. _grid packing_
   - lower 7.658911 (2026, preprint): Hakan Karakuş
   - lower 7.782500 (2026, preprint): wand125
   - lower 7.935000 (2026, preprint): wand125
+  - lower 7.951759 (2026, preprint): Joost de Winter
 
 ## 59
 - **grid** ? → now, s = 8.000000000: grid. _grid packing_
@@ -453,6 +479,7 @@ file) or the parser.
   - (alternative) 2023-06 David Ellsworth
   - lower 8.066373 (2026, preprint): Hakan Karakuş
   - lower 8.350000 (2026, preprint): wand125
+  - lower 8.363601 (2026, preprint): Joost de Winter
 
 ## 66
 - **found** 1980-02 → now, s = 8.656854249: Evert Stenlund. _Found by Evert Stenlund in early 1980._
@@ -460,6 +487,7 @@ file) or the parser.
   - lower 8.132169 (2026, preprint): Hakan Karakuş
   - lower 8.420000 (2026, preprint): wand125
   - lower 8.430000 (2026, preprint): wand125
+  - lower 8.438467 (2026, preprint): Joost de Winter
 
 ## 67
 - **found** 1980-02 → now, s = 8.707106781: Evert Stenlund. _Found by Evert Stenlund in early 1980, extending the s(52) found by Frits Göbel in early 1979._
@@ -467,6 +495,7 @@ file) or the parser.
   - (alternative) 2023-06 David W. Cantrell
   - lower 8.455000 (2026, preprint): wand125
   - lower 8.480000 (2026, preprint): wand125
+  - lower 8.498402 (2026, preprint): Joost de Winter
 
 ## 68
 - **found** 1980-02 → 2002-09, s = 8.828427125: Evert Stenlund. _Found by Evert Stenlund in early 1980, by adding two "L"s to the s(40) found by Frits Göbel in early 1979._
@@ -487,6 +516,7 @@ file) or the parser.
   - (refined) ? PingYou Ltd
   - lower 8.410000 (2026, preprint): wand125
   - lower 8.510000 (2026, preprint): wand125
+  - lower 8.545746 (2026, preprint): Joost de Winter
 
 ## 69
 - **found** 1997 → 2002-09, s = 8.863961031: Erich Friedman. _Found by Erich Friedman in 1997._
@@ -500,6 +530,7 @@ file) or the parser.
   - lower 8.410000 (2026, preprint): wand125
   - lower 8.585000 (2026, preprint): wand125
   - lower 8.620000 (2026, preprint): wand125
+  - lower 8.639218 (2026, preprint): Joost de Winter
 
 ## 70
 - **found** 1980-02 → 1997, s = 8.949747468: Evert Stenlund. _Found by Evert Stenlund in early 1980._
@@ -512,6 +543,7 @@ file) or the parser.
   - lower 8.550000 (2026, preprint): wand125
   - lower 8.625000 (2026, preprint): wand125
   - lower 8.657500 (2026, preprint): wand125
+  - lower 8.676378 (2026, preprint): Joost de Winter
 
 ## 71
 - **found** 2005-10 → 2014-04, s = 8.963267509: David W. Cantrell. _Found by David W. Cantrell in October 2005._
@@ -521,35 +553,41 @@ file) or the parser.
   - lower 8.550000 (2026, preprint): wand125
   - lower 8.685000 (2026, preprint): wand125
   - lower 8.721000 (2026, preprint): wand125
+  - lower 8.733938 (2026, preprint): Joost de Winter
 
 ## 72
 - **grid** ? → now, s = 9.000000000: grid. _grid packing_
   - lower 8.610000 (2026, preprint): wand125
   - lower 8.685000 (2026, preprint): wand125
   - lower 8.760000 (2026, preprint): wand125
+  - lower 8.778400 (2026, preprint): Joost de Winter
 
 ## 73
 - **grid** ? → now, s = 9.000000000: grid. _grid packing_
   - lower 8.685000 (2026, preprint): wand125
   - lower 8.813000 (2026, preprint): wand125
+  - lower 8.833119 (2026, preprint): Joost de Winter
 
 ## 74
 - **grid** ? → now, s = 9.000000000: grid. _grid packing_
   - lower 8.639410 (2026, preprint): Hakan Karakuş
   - lower 8.847500 (2026, preprint): wand125
   - lower 8.867500 (2026, preprint): wand125
+  - lower 8.883700 (2026, preprint): Joost de Winter
 
 ## 75
 - **grid** ? → now, s = 9.000000000: grid. _grid packing_
   - lower 8.700610 (2026, preprint): Hakan Karakuş
   - lower 8.900000 (2026, preprint): wand125
   - lower 8.940000 (2026, preprint): wand125
+  - lower 8.953065 (2026, preprint): Joost de Winter
 
 ## 76
 - **grid** ? → now, s = 9.000000000: grid. _grid packing_
   - lower 8.761356 (2026, preprint): Hakan Karakuş
   - lower 8.940000 (2026, preprint): wand125
   - lower 8.965000 (2026, preprint): wand125
+  - lower 9.000000 (2026, preprint): Benjamin Greff
 
 ## 77
 - **grid** ? → now, s = 9.000000000: grid. _grid packing_
@@ -579,6 +617,7 @@ file) or the parser.
 - **found** 1979-02 → now, s = 9.535533906: Frits Göbel. _Found by Frits Göbel in early 1979._
   - lower 9.058621 (2026, preprint): Hakan Karakuş
   - lower 9.320000 (2026, preprint): wand125
+  - lower 9.345977 (2026, preprint): Joost de Winter
 
 ## 83
 - **previous** 1980-02 → 2024-09, s = 9.656854249: Evert Stenlund. _Improved upon the s(83) found by Evert Stenlund in early 1980._
@@ -589,6 +628,7 @@ file) or the parser.
   - (refined) 2026-09 Allen Chang
   - lower 9.116844 (2026, preprint): Hakan Karakuş
   - lower 9.370000 (2026, preprint): wand125
+  - lower 9.378566 (2026, preprint): Joost de Winter
 
 ## 84
 - **construction** 1979-02 → 1980-02, s = 9.707106781: construction on Frits Göbel. _Can also be constructed by adding an "L" to the s(67) that extends the s(52) found by Frits Göbel in early 1979._
@@ -601,12 +641,14 @@ file) or the parser.
   - lower 9.174676 (2026, preprint): Hakan Karakuş
   - lower 9.400000 (2026, preprint): wand125
   - lower 9.411000 (2026, preprint): wand125
+  - lower 9.438100 (2026, preprint): Joost de Winter
 
 ## 85
 - **found** 1980-02 → 1997, s = 9.778174593: Evert Stenlund. _Found by Evert Stenlund in early 1980._
 - **found** 1997 → now, s = 9.742640687: Erich Friedman. _Found by Erich Friedman in 1997._
   - lower 9.232125 (2026, preprint): Hakan Karakuş
   - lower 9.460000 (2026, preprint): wand125
+  - lower 9.493823 (2026, preprint): Joost de Winter
 
 ## 86
 - **found** 1980-02 → 1997, s = 9.828427125: Evert Stenlund. _Found by Evert Stenlund in early 1980._
@@ -618,6 +660,7 @@ file) or the parser.
   - lower 9.289198 (2026, preprint): Hakan Karakuş
   - lower 9.460000 (2026, preprint): wand125
   - lower 9.503000 (2026, preprint): wand125
+  - lower 9.541668 (2026, preprint): Joost de Winter
 
 ## 87
 - **found** 1980-02 → 2002-08, s = 9.852116395: Evert Stenlund. _Found by Evert Stenlund in early 1980._
@@ -630,6 +673,7 @@ file) or the parser.
   - lower 9.345903 (2026, preprint): Hakan Karakuş
   - lower 9.480000 (2026, preprint): wand125
   - lower 9.580000 (2026, preprint): wand125
+  - lower 9.594155 (2026, preprint): Joost de Winter
 
 ## 88
 - **previous** 1997 → 2002-08, s = 9.914213562: Erich Friedman. _Improves upon the s(88) found by Erich Friedman in 1997, which extended the s(41) found by Charles F. Cottingham in 1979._
@@ -640,6 +684,7 @@ file) or the parser.
   - lower 9.402247 (2026, preprint): Hakan Karakuş
   - lower 9.480000 (2026, preprint): wand125
   - lower 9.620000 (2026, preprint): wand125
+  - lower 9.649803 (2026, preprint): Joost de Winter
 
 ## 89
 - **found** 1980-02 → now, s = 9.949747468: Evert Stenlund. _Found by Evert Stenlund in early 1980, by continuing a pattern found by Frits Göbel in early 1979._
@@ -648,46 +693,54 @@ file) or the parser.
   - lower 9.458236 (2026, preprint): Hakan Karakuş
   - lower 9.565000 (2026, preprint): wand125
   - lower 9.650000 (2026, preprint): wand125
+  - lower 9.700798 (2026, preprint): Joost de Winter
 
 ## 90
 - **grid** ? → now, s = 10.000000000: grid. _grid packing_
   - lower 9.513878 (2026, preprint): Hakan Karakuş
   - lower 9.600000 (2026, preprint): wand125
   - lower 9.730000 (2026, preprint): wand125
+  - lower 9.793158 (2026, preprint): Joost de Winter
 
 ## 91
 - **grid** ? → now, s = 10.000000000: grid. _grid packing_
   - lower 9.569179 (2026, preprint): Hakan Karakuş
   - lower 9.700000 (2026, preprint): wand125
   - lower 9.762500 (2026, preprint): wand125
+  - lower 9.802112 (2026, preprint): Joost de Winter
 
 ## 92
 - **grid** ? → now, s = 10.000000000: grid. _grid packing_
   - lower 9.624144 (2026, preprint): Hakan Karakuş
   - lower 9.750000 (2026, preprint): wand125
   - lower 9.770000 (2026, preprint): wand125
+  - lower 9.873258 (2026, preprint): Joost de Winter
 
 ## 93
 - **grid** ? → now, s = 10.000000000: grid. _grid packing_
   - lower 9.678780 (2026, preprint): Hakan Karakuş
   - lower 9.750000 (2026, preprint): wand125
   - lower 9.880000 (2026, preprint): wand125
+  - lower 9.893701 (2026, preprint): Joost de Winter
 
 ## 94
 - **grid** ? → now, s = 10.000000000: grid. _grid packing_
   - lower 9.733093 (2026, preprint): Hakan Karakuş
   - lower 9.805000 (2026, preprint): wand125
   - lower 9.950000 (2026, preprint): wand125
+  - lower 9.972250 (2026, preprint): Joost de Winter
 
 ## 95
 - **grid** ? → now, s = 10.000000000: grid. _grid packing_
   - lower 9.787088 (2026, preprint): Hakan Karakuş
   - lower 9.851800 (2026, preprint): wand125
   - lower 9.965000 (2026, preprint): wand125
+  - lower 10.000000 (2026, preprint): Benjamin Greff
 
 ## 96
 - **grid** ? → now, s = 10.000000000: grid. _grid packing_
   - lower 9.840771 (2026, preprint): Hakan Karakuş
+  - lower 10.000000 (2026, preprint): Benjamin Greff
 
 ## 97
 - **grid** ? → now, s = 10.000000000: grid. _grid packing_
@@ -712,6 +765,7 @@ file) or the parser.
 - **construction** 1979-02 → now, s = 10.535533906: construction on Frits Göbel. _Adds two "L"s to the s(65) found by Frits Göbel in early 1979._
   - lower 10.052487 (2026, preprint): Hakan Karakuş
   - lower 10.280000 (2026, preprint): wand125
+  - lower 10.302407 (2026, preprint): Joost de Winter
 
 ## 102
 - **found** 2024-09 → 2024-11: Károly Hajba. _Found by Károly Hajba in September 2024._
@@ -722,6 +776,7 @@ file) or the parser.
   - (refined) ? Evan Daniel
   - lower 10.104686 (2026, preprint): Hakan Karakuş
   - lower 10.280000 (2026, preprint): wand125
+  - lower 10.302550 (2026, preprint): Joost de Winter
 
 ## 103
 - **found** 2025-12 → 2026-10, s = 10.703781955: Thomas Schadt. _Found by Thomas Schadt in December 2025, using a simulated annealing program he wrote, starting from randomness._
@@ -733,11 +788,13 @@ file) or the parser.
   - (refined) ? PingYou Ltd
   - lower 10.156604 (2026, preprint): Hakan Karakuş
   - lower 10.280000 (2026, preprint): wand125
+  - lower 10.315649 (2026, preprint): Joost de Winter
 
 ## 104
 - **construction** 1979-02 → now, s = 10.707106781: construction on Frits Göbel. _Extends the s(52) found by Frits Göbel in early 1979._
   - lower 10.208244 (2026, preprint): Hakan Karakuş
   - lower 10.280000 (2026, preprint): wand125
+  - lower 10.434080 (2026, preprint): Joost de Winter
 
 ## 105
 - **found** 2025-12 → 2026-10, s = 10.807619333: Thomas Schadt. _Found by Thomas Schadt in December 2025, using a simulated annealing program he wrote, starting from randomness._
@@ -750,6 +807,7 @@ file) or the parser.
   - (refined) ? PingYou Ltd
   - lower 10.259611 (2026, preprint): Hakan Karakuş
   - lower 10.280000 (2026, preprint): wand125
+  - lower 10.504172 (2026, preprint): Joost de Winter
 
 ## 106
 - **found** 2024-11 → 2024-12: David Ellsworth. _Found by David Ellsworth in November 2024, based on the s(53) found by David W. Cantrell in September 2002._
@@ -757,10 +815,12 @@ file) or the parser.
 - **found** 2026-09 → now, s = 10.822908044: Francisco Couzo. _franciscouzo/square-packing_
   - (refined) ? Evan Daniel
   - lower 10.310708 (2026, preprint): Hakan Karakuş
+  - lower 10.531255 (2026, preprint): Joost de Winter
 
 ## 107
 - **found** 2024-11 → now, s = 10.846667193: Károly Hajba. _Found by Károly Hajba in November 2024._
   - lower 10.361541 (2026, preprint): Hakan Karakuş
+  - lower 10.600780 (2026, preprint): Joost de Winter
 
 ## 108
 - **found** 2024-10 → 2024-11: Károly Hajba. _Found by Károly Hajba in October 2024._
@@ -770,10 +830,12 @@ file) or the parser.
   - (refined) 2026-10 Francisco Couzo
   - (refined) ? PingYou Ltd
   - lower 10.412114 (2026, preprint): Hakan Karakuş
+  - lower 10.640731 (2026, preprint): Joost de Winter
 
 ## 109
 - **construction** 1979-02 → now, s = 10.949747468: construction on Frits Göbel. _Continues a pattern found by Frits Göbel in early 1979._
   - lower 10.462429 (2026, preprint): Hakan Karakuş
+  - lower 10.705571 (2026, preprint): Joost de Winter
 
 ## 110
 - **found** 2025-02 → 2026-01: David W. Cantrell. _Found by David W. Cantrell in February 2025._
@@ -783,26 +845,32 @@ file) or the parser.
   - (refined) ? Evan Daniel
   - (refined) ? PingYou Ltd
   - lower 10.512492 (2026, preprint): Hakan Karakuş
+  - lower 10.750902 (2026, preprint): Joost de Winter
 
 ## 111
 - **grid** ? → now, s = 11.000000000: grid. _grid packing_
   - lower 10.562306 (2026, preprint): Hakan Karakuş
+  - lower 10.781418 (2026, preprint): Joost de Winter
 
 ## 112
 - **grid** ? → now, s = 11.000000000: grid. _grid packing_
   - lower 10.611874 (2026, preprint): Hakan Karakuş
+  - lower 10.796759 (2026, preprint): Joost de Winter
 
 ## 113
 - **grid** ? → now, s = 11.000000000: grid. _grid packing_
   - lower 10.661201 (2026, preprint): Hakan Karakuş
+  - lower 10.863907 (2026, preprint): Joost de Winter
 
 ## 114
 - **grid** ? → now, s = 11.000000000: grid. _grid packing_
   - lower 10.710289 (2026, preprint): Hakan Karakuş
+  - lower 10.888850 (2026, preprint): Joost de Winter
 
 ## 115
 - **grid** ? → now, s = 11.000000000: grid. _grid packing_
   - lower 10.759142 (2026, preprint): Hakan Karakuş
+  - lower 10.947451 (2026, preprint): Joost de Winter
 
 ## 116
 - **grid** ? → now, s = 11.000000000: grid. _grid packing_
@@ -834,6 +902,7 @@ file) or the parser.
 ## 122
 - **construction** 1979-02 → now, s = 11.535533906: construction on Frits Göbel. _Adds three "L"s to the s(65) found by Frits Göbel in early 1979._
   - lower 11.047512 (2026, preprint): Hakan Karakuş
+  - lower 11.284497 (2026, preprint): Joost de Winter
 
 ## 123
 - **found** 2024-12 → 2025-01: David Ellsworth. _Found and improved by David Ellsworth in December 2024, by extending the s(102) found by Károly Hajba in September 2024 and adapting and extending the s(37) improvement found by David W. Cantrell in September 2002._
@@ -842,14 +911,17 @@ file) or the parser.
 - **found** 2026-10 → now, s = 11.591378145: Ryan Xu. _jlevy/squares#432_
   - (refined) ? Evan Daniel
   - lower 11.094810 (2026, preprint): Hakan Karakuş
+  - lower 11.284550 (2026, preprint): Joost de Winter
 
 ## 124
 - **construction** 1979-02 → now, s = 11.656854249: construction on Frits Göbel. _Continues a pattern found by Frits Göbel in early 1979._
   - lower 11.141898 (2026, preprint): Hakan Karakuş
+  - lower 11.284620 (2026, preprint): Joost de Winter
 
 ## 125
 - **construction** 1979-02 → now, s = 11.707106781: construction on Frits Göbel. _Extends the s(52) found by Frits Göbel in early 1979._
   - lower 11.188779 (2026, preprint): Hakan Karakuş
+  - lower 11.284700 (2026, preprint): Joost de Winter
 
 ## 126
 - **found** 2026-08 → 2026-10, s = 11.774735132: Joost de Winter. _Found by Joost de Winter in August 2026, working with unspecified AI, using an evolutionary beam search with simulated annealing, starting from the latest s(105) as of December 2025._
@@ -857,6 +929,7 @@ file) or the parser.
 - **found** 2026-10 → now, s = 11.742640687: Ryan Xu. _jlevy/squares#432_
   - (refined) ? Evan Daniel
   - lower 11.235455 (2026, preprint): Hakan Karakuş
+  - lower 11.240000 (2026, preprint): Jiahao He
 
 ## 127
 - **construction** 1997 → 2026-10, s = 11.822875656: construction on Erich Friedman. _Extends the s(86) found by Erich Friedman in 1997._
@@ -870,6 +943,7 @@ file) or the parser.
 - **improved** 2024-12 → 2025-01: David Ellsworth. _Improved by David Ellsworth in December 2024, including using the technique from the s(53) improved by David W. Cantrell in December 2024._
 - **improved** 2025-01 → now, s = 11.825091968: David W. Cantrell, David Ellsworth. _Improved by David W. Cantrell and David Ellsworth in January 2025._
   - lower 11.328204 (2026, preprint): Hakan Karakuş
+  - lower 11.477000 (2026, preprint): Joost de Winter
 
 ## 129
 - **found** 2024-12 → 2025-12: David Ellsworth. _Found and improved by David Ellsworth in December 2024, adapting/extending the s(37) improvement found by David W. Cantrell in September 2002._
@@ -881,6 +955,7 @@ file) or the parser.
   - (refined) ? PingYou Ltd
   - (refined) ? Mishapolk
   - lower 11.374282 (2026, preprint): Hakan Karakuş
+  - lower 11.496850 (2026, preprint): Joost de Winter
 
 ## 130
 - **found** 2024-11 → 2024-11, s = 11.911190520: David Ellsworth. _Found by David Ellsworth in November 2024._
@@ -890,6 +965,7 @@ file) or the parser.
   - (refined) ? Siddharth Gupta
   - (refined) ? PingYou Ltd
   - lower 11.420165 (2026, preprint): Hakan Karakuş
+  - lower 11.500721 (2026, preprint): Joost de Winter
 
 ## 131
 - **found** 2026-01 → 2026-10, s = 11.956525433: David Ellsworth. _Found by David Ellsworth in January 2026, using his modified version of Thomas Schadt's simulated annealing program, starting from the s(131) found by Károly Hajba in November 2024._
@@ -897,6 +973,7 @@ file) or the parser.
   - (refined) 2026-06 Tej Stead
   - (refined) ? PingYou Ltd
   - lower 11.465856 (2026, preprint): Hakan Karakuş
+  - lower 11.564984 (2026, preprint): Joost de Winter
 
 ## 132
 - **found** 2019-03 → 2025-03: M. Z. Arslanov, S. A. Mustafin, Z. K. Shangitbayev. _Found by M.Z. Arslanov, S.A. Mustafin, and Z.K. Shangitbayev in March 2019._
@@ -906,30 +983,37 @@ file) or the parser.
   - (refined) 2026-06 Tej Stead
   - (refined) ? PingYou Ltd
   - lower 11.511358 (2026, preprint): Hakan Karakuş
+  - lower 11.651891 (2026, preprint): Joost de Winter
 
 ## 133
 - **grid** ? → now, s = 12.000000000: grid. _grid packing_
   - lower 11.556672 (2026, preprint): Hakan Karakuş
+  - lower 11.684123 (2026, preprint): Joost de Winter
 
 ## 134
 - **grid** ? → now, s = 12.000000000: grid. _grid packing_
   - lower 11.601802 (2026, preprint): Hakan Karakuş
+  - lower 11.701617 (2026, preprint): Joost de Winter
 
 ## 135
 - **grid** ? → now, s = 12.000000000: grid. _grid packing_
   - lower 11.646748 (2026, preprint): Hakan Karakuş
+  - lower 11.805366 (2026, preprint): Joost de Winter
 
 ## 136
 - **grid** ? → now, s = 12.000000000: grid. _grid packing_
   - lower 11.691515 (2026, preprint): Hakan Karakuş
+  - lower 11.869453 (2026, preprint): Joost de Winter
 
 ## 137
 - **grid** ? → now, s = 12.000000000: grid. _grid packing_
   - lower 11.736103 (2026, preprint): Hakan Karakuş
+  - lower 11.883967 (2026, preprint): Joost de Winter
 
 ## 138
 - **grid** ? → now, s = 12.000000000: grid. _grid packing_
   - lower 11.780514 (2026, preprint): Hakan Karakuş
+  - lower 11.954843 (2026, preprint): Joost de Winter
 
 ## 139
 - **grid** ? → now, s = 12.000000000: grid. _grid packing_
@@ -961,6 +1045,7 @@ file) or the parser.
 ## 145
 - **construction** 1979-02 → now, s = 12.535533906: construction on Frits Göbel. _Adds four "L"s to the s(65) found by Frits Göbel in early 1979._
   - lower 12.043396 (2026, preprint): Hakan Karakuş
+  - lower 12.266627 (2026, preprint): Joost de Winter
 
 ## 146
 - **improved** 2024-12 → 2025-01: David Ellsworth. _Found by David W. Cantrell in January 2025 by switching to the rotationally symmetric form of adding an "L" to the s(123) found and improved by David Ellsworth in December 2024 and improved by David W. Cantrell in January 2025 with a technique independently found by both David W. Cantrell and David Ellsworth._
@@ -969,18 +1054,22 @@ file) or the parser.
 - **found** 2026-10 → 2026-10, s = 12.583782204: Robert Barnett. _jlevy/squares#505_
 - **found** 2026-10 → now, s = 12.583782190: Evan Daniel. _jlevy/squares#606_
   - lower 12.086630 (2026, preprint): Hakan Karakuş
+  - lower 12.266680 (2026, preprint): Joost de Winter
 
 ## 147
 - **construction** 1979-02 → now, s = 12.656854249: construction on Frits Göbel. _Continues a pattern found by Frits Göbel in early 1979._
   - lower 12.129703 (2026, preprint): Hakan Karakuş
+  - lower 12.266820 (2026, preprint): Joost de Winter
 
 ## 148
 - **construction** 1979-02 → now, s = 12.656854249: construction on Frits Göbel. _Continues a pattern found by Frits Göbel in early 1979._
   - lower 12.172618 (2026, preprint): Hakan Karakuş
+  - lower 12.267300 (2026, preprint): Joost de Winter
 
 ## 149
 - **construction** 1979-02 → now, s = 12.707106781: construction on Frits Göbel. _Extends the s(52) found by Frits Göbel in early 1979._
   - lower 12.215375 (2026, preprint): Hakan Karakuş
+  - lower 12.240000 (2026, preprint): wand125
 
 ## 150
 - **found** 2025-01 → now, s = 12.778174593: David Ellsworth. _Found by David Ellsworth in January 2025._
@@ -1052,18 +1141,22 @@ file) or the parser.
 ## 160
 - **grid** ? → now, s = 13.000000000: grid. _grid packing_
   - lower 12.675796 (2026, preprint): Hakan Karakuş
+  - lower 12.858500 (2026, preprint): Joost de Winter
 
 ## 161
 - **grid** ? → now, s = 13.000000000: grid. _grid packing_
   - lower 12.716792 (2026, preprint): Hakan Karakuş
+  - lower 12.864628 (2026, preprint): Joost de Winter
 
 ## 162
 - **grid** ? → now, s = 13.000000000: grid. _grid packing_
   - lower 12.757651 (2026, preprint): Hakan Karakuş
+  - lower 12.896485 (2026, preprint): Joost de Winter
 
 ## 163
 - **grid** ? → now, s = 13.000000000: grid. _grid packing_
   - lower 12.798374 (2026, preprint): Hakan Karakuş
+  - lower 12.957944 (2026, preprint): Joost de Winter
 
 ## 164
 - **grid** ? → now, s = 13.000000000: grid. _grid packing_
@@ -1203,18 +1296,22 @@ file) or the parser.
 ## 187
 - **grid** ? → now, s = 14.000000000: grid. _grid packing_
   - lower 13.700379 (2026, preprint): Hakan Karakuş
+  - lower 13.830440 (2026, preprint): Joost de Winter
 
 ## 188
 - **grid** ? → now, s = 14.000000000: grid. _grid packing_
   - lower 13.738202 (2026, preprint): Hakan Karakuş
+  - lower 13.864502 (2026, preprint): Joost de Winter
 
 ## 189
 - **grid** ? → now, s = 14.000000000: grid. _grid packing_
   - lower 13.775918 (2026, preprint): Hakan Karakuş
+  - lower 13.898927 (2026, preprint): Joost de Winter
 
 ## 190
 - **grid** ? → now, s = 14.000000000: grid. _grid packing_
   - lower 13.813527 (2026, preprint): Hakan Karakuş
+  - lower 13.962837 (2026, preprint): Joost de Winter
 
 ## 191
 - **grid** ? → now, s = 14.000000000: grid. _grid packing_
@@ -1356,18 +1453,22 @@ file) or the parser.
 ## 216
 - **grid** ? → now, s = 15.000000000: grid. _grid packing_
   - lower 14.721463 (2026, preprint): Hakan Karakuş
+  - lower 14.827096 (2026, preprint): Joost de Winter
 
 ## 217
 - **grid** ? → now, s = 15.000000000: grid. _grid packing_
   - lower 14.756577 (2026, preprint): Hakan Karakuş
+  - lower 14.862610 (2026, preprint): Joost de Winter
 
 ## 218
 - **grid** ? → now, s = 15.000000000: grid. _grid packing_
   - lower 14.791606 (2026, preprint): Hakan Karakuş
+  - lower 14.906000 (2026, preprint): Joost de Winter
 
 ## 219
 - **grid** ? → now, s = 15.000000000: grid. _grid packing_
   - lower 14.826549 (2026, preprint): Hakan Karakuş
+  - lower 14.967105 (2026, preprint): Joost de Winter
 
 ## 220
 - **grid** ? → now, s = 15.000000000: grid. _grid packing_
@@ -1526,18 +1627,22 @@ file) or the parser.
 ## 247
 - **grid** ? → now, s = 16.000000000: grid. _grid packing_
   - lower 15.739751 (2026, preprint): Hakan Karakuş
+  - lower 15.823180 (2026, preprint): Joost de Winter
 
 ## 248
 - **grid** ? → now, s = 16.000000000: grid. _grid packing_
   - lower 15.772524 (2026, preprint): Hakan Karakuş
+  - lower 15.872679 (2026, preprint): Joost de Winter
 
 ## 249
 - **grid** ? → now, s = 16.000000000: grid. _grid packing_
   - lower 15.805228 (2026, preprint): Hakan Karakuş
+  - lower 15.913932 (2026, preprint): Joost de Winter
 
 ## 250
 - **grid** ? → now, s = 16.000000000: grid. _grid packing_
   - lower 15.837862 (2026, preprint): Hakan Karakuş
+  - lower 15.968491 (2026, preprint): Joost de Winter
 
 ## 251
 - **grid** ? → now, s = 16.000000000: grid. _grid packing_
@@ -1709,22 +1814,27 @@ file) or the parser.
 ## 279
 - **grid** ? → now, s = 17.000000000: grid. _grid packing_
   - lower 16.724981 (2026, preprint): Hakan Karakuş
+  - lower 16.799332 (2026, preprint): Joost de Winter
 
 ## 280
 - **grid** ? → now, s = 17.000000000: grid. _grid packing_
   - lower 16.755768 (2026, preprint): Hakan Karakuş
+  - lower 16.831170 (2026, preprint): Joost de Winter
 
 ## 281
 - **grid** ? → now, s = 17.000000000: grid. _grid packing_
   - lower 16.786497 (2026, preprint): Hakan Karakuş
+  - lower 16.877269 (2026, preprint): Joost de Winter
 
 ## 282
 - **grid** ? → now, s = 17.000000000: grid. _grid packing_
   - lower 16.817169 (2026, preprint): Hakan Karakuş
+  - lower 16.924975 (2026, preprint): Joost de Winter
 
 ## 283
 - **grid** ? → now, s = 17.000000000: grid. _grid packing_
   - lower 16.847783 (2026, preprint): Hakan Karakuş
+  - lower 16.972476 (2026, preprint): Joost de Winter
 
 ## 284
 - **grid** ? → now, s = 17.000000000: grid. _grid packing_
@@ -1898,22 +2008,27 @@ file) or the parser.
 ## 314
 - **grid** ? → now, s = 18.000000000: grid. _grid packing_
   - lower 17.740940 (2026, preprint): Hakan Karakuş
+  - lower 17.811339 (2026, preprint): Joost de Winter
 
 ## 315
 - **grid** ? → now, s = 18.000000000: grid. _grid packing_
   - lower 17.769916 (2026, preprint): Hakan Karakuş
+  - lower 17.847900 (2026, preprint): Joost de Winter
 
 ## 316
 - **grid** ? → now, s = 18.000000000: grid. _grid packing_
   - lower 17.798844 (2026, preprint): Hakan Karakuş
+  - lower 17.884200 (2026, preprint): Joost de Winter
 
 ## 317
 - **grid** ? → now, s = 18.000000000: grid. _grid packing_
   - lower 17.827723 (2026, preprint): Hakan Karakuş
+  - lower 17.931298 (2026, preprint): Joost de Winter
 
 ## 318
 - **grid** ? → now, s = 18.000000000: grid. _grid packing_
   - lower 17.856555 (2026, preprint): Hakan Karakuş
+  - lower 17.974595 (2026, preprint): Joost de Winter
 
 ## 319
 - **grid** ? → now, s = 18.000000000: grid. _grid packing_
