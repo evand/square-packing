@@ -16,9 +16,11 @@ Following Karakuş's November–December 2026 Lean 4 formalizations (`jlevy/squa
 * **Just above an integer ($s(k^2 + 1) - k$):**
   * Upper bound: $\delta_k = O(k^{-2/5})$ (immediate from $W(x) = O(x^{3/5})$).
   * Prior verified lower bound: $\delta_k > \frac{1}{2k}$ (area bound; Karakuş's strip-measure bound `T-083` gives $k + \frac{1}{2k-1} - O(k^{-3})$).
-  * Karakuş's `HEAD` working draft (`c2dc5122`, `SquarePacking/WastedSpace/AboveInteger.lean`) introduced the periodic product test $W_\varepsilon$ (exact integral $k^2$ on $[0, k+\varepsilon]^2$) and proposed $s(k^2+m) - k \gtrsim m^{3/8} k^{-5/8}$, leaving two unproved pieces: a signed tile bound $1 - \int_Q W_\varepsilon \le C\varepsilon\theta^2$ and a large-tilt cutoff. (His alternative lattice draft predicts $k^{-4/5}$ without Fourier rigidity.)
+  * Karakuş's `HEAD` working draft (`c2dc5122`, `SquarePacking/WastedSpace/AboveInteger.lean`, described in his `docs/wasted-space.md` under *"Adding squares to a grid"*) introduced the periodic product test $W_\varepsilon$ (exact integral $k^2$ on $[0, k+\varepsilon]^2$), proposed $s(k^2+m) - k \gtrsim m^{3/8} k^{-5/8}$, proved it by area for $k^{3/5} \le m \le k$ (`minimumSide_extra_of_many_additions`), and stated that two pieces remained to be formalized: a signed tile estimate of order $\varepsilon\theta^2$ and a large-inclination cutoff. (His alternative lattice draft predicts $k^{-4/5}$ without Fourier rigidity.)
 
 ### Main results in this note
+
+Tiers 1–2 below complete Karakuş's stated programme; our new contributions are the sharp signed tile bound $\frac{2\varepsilon(\sec\theta-1)}{(1-\varepsilon)^2}$ with no large-tilt exception, its non-Fourier $m^{1/3}k^{-2/3}$ corollary, and Tier 3 ($s(k^2+1) - k \gtrsim k^{-1/2}$ and its exact-value grid-optimality corollary).
 
 1. **Sharp signed tile bound (Theorem 1, [lean-verified]):** For every unit square $Q \subset \mathbb{R}^2$ of inclination $\theta \in [0, \pi/4]$ and every $\varepsilon \in (0, 1)$,
    $$1 - \iint_Q W_\varepsilon \;\le\; \frac{2\varepsilon(\sec\theta - 1)}{(1-\varepsilon)^2}.$$
@@ -28,8 +30,8 @@ Following Karakuş's November–December 2026 Lean 4 formalizations (`jlevy/squa
 2. **Closing $m^{3/8} k^{-5/8}$ (Theorem 2, [lean-verified]):** A unit-cell cancellation + coarea cutoff on $W_\varepsilon$ preserves the non-slit waste $Y = \mathrm{Area}(U \setminus S_\varepsilon)$ on every cell and yields
    $$m + Y \;\lesssim\; \varepsilon E^{5/3}, \qquad s(k^2 + m) - k \;\gtrsim\; m^{3/8} k^{-5/8} \qquad (1 \le m \le k).$$
 3. **Beating $k^{-5/8}$ to $k^{-1/2}$ (Theorem 3, [lean-verified]):**
-   $$s(k^2 + 1) - k \;\gtrsim\; k^{-1/2},$$
-   hence $s(k^2 + m) - k \gtrsim \max(k^{-1/2},\, m^{3/8} k^{-5/8})$ for $1 \le m \le k$. Notably, Theorem 3 **does not use Fejér-kernel small-angle rigidity** (`DiagonalRigidity`). It uses:
+   $$s(k^2 + 1) - k \;\gtrsim\; k^{-1/2}$$
+   (and hence $s(k^2 + m) - k \gtrsim k^{-1/2}$ for all $m \ge 1$, and $s(k^2 + m) - k \gtrsim \max(k^{-1/2},\, m^{3/8} k^{-5/8})$ for $1 \le m \le k$). Equivalently (**exact-value corollary**, [lean-verified]): for every $k \ge 1$ and $k \le x < k + c_* k^{-1/2}$, at most $k^2$ unit squares fit in $[0, x]^2$, so the $k\times k$ grid is optimal and $W(x) = x^2 - k^2$ on $[k, k + c_* k^{-1/2})$. Notably, Theorem 3 **does not use Fejér-kernel small-angle rigidity** (`DiagonalRigidity`). It uses:
    * the exact $W_\varepsilon$ balance keeping $Y = \mathrm{Area}(U \setminus S_\varepsilon)$,
    * a **slit-immune local orientation stability lemma** + covered-only normalized smoothing giving $Z_+ = \sum_{\theta_Q \ge 2C_0\varepsilon} \theta_Q^2 \lesssim Y^2$,
    * Karakuş's stopped-flow phase defect at a **fixed constant** $\tau = \tau_0$, and
@@ -55,7 +57,7 @@ Fix integers $k \ge 1$, $m \ge 1$, and a packing $\mathcal{P}$ of $N = k^2 + m$ 
 
 ---
 
-## 2. Theorem 1: Sharp signed tile bound for $W_\varepsilon$ **[proved]**
+## 2. Theorem 1: Sharp signed tile bound for $W_\varepsilon$ **[lean-verified]**
 
 > **Theorem 1.** *For every unit square $Q \subset \mathbb{R}^2$ of inclination $\theta \in [0, \pi/4]$ and every $\varepsilon \in (0, 1)$,*
 > $$1 - \iint_Q W_\varepsilon(x,y)\,dx\,dy \;\le\; \frac{2\varepsilon(\sec\theta - 1)}{(1-\varepsilon)^2}.$$
@@ -105,7 +107,7 @@ $$m + Y \;\le\; 8\varepsilon\mathcal{A} \;\lesssim\; \varepsilon E^2 \;\le\; 9 k
 
 ---
 
-## 3. Theorem 2: Large-tilt cutoff and $s(k^2 + m) - k \gtrsim m^{3/8} k^{-5/8}$ **[proved]**
+## 3. Theorem 2: Large-tilt cutoff and $s(k^2 + m) - k \gtrsim m^{3/8} k^{-5/8}$ **[lean-verified]**
 
 > **Theorem 2.** *For all integers $k \ge 1$ and $1 \le m \le k$, every packing of $k^2 + m$ unit squares in $[0, k+\varepsilon]^2$ ($0 < \varepsilon \le \frac12$) satisfies*
 > $$m + Y \;\lesssim\; \varepsilon E^{5/3} \qquad (E \ge 1),$$
@@ -135,17 +137,17 @@ $$m + Y \;\lesssim\; \varepsilon E^{5/3} \;\lesssim\; k^{5/3}\varepsilon^{8/3} \
 
 ---
 
-## 4. Theorem 3: Beating $k^{-5/8}$ to $s(k^2 + 1) - k \gtrsim k^{-1/2}$ **[proved]**
+## 4. Theorem 3: Beating $k^{-5/8}$ to $s(k^2 + 1) - k \gtrsim k^{-1/2}$ **[lean-verified]**
 
 > **Theorem 3.** *There is an absolute constant $c_* > 0$ such that for every integer $k \ge 1$,*
 > $$s(k^2 + 1) - k \;\ge\; c_*\, k^{-1/2}.$$
-> *Combined with Theorem 2, $s(k^2 + m) - k \gtrsim \max(k^{-1/2},\, m^{3/8} k^{-5/8})$ for all $1 \le m \le k$.*
+> *More generally, $s(k^2 + m) - k \ge c_* k^{-1/2}$ for all $m \ge 1$; combined with Theorem 2, $s(k^2 + m) - k \gtrsim \max(k^{-1/2},\, m^{3/8} k^{-5/8})$ for all $1 \le m \le k$. Equivalently, for every $k \ge 1$ and $k \le x < k + c_* k^{-1/2}$, no packing of $k^2 + 1$ unit squares fits in $[0, x]^2$, so the $k \times k$ grid is optimal ($N(x) = k^2$) and $W(x) = x^2 - k^2$.*
 
 ### Proof
 
 Since $s(k^2 + 1) \ge \sqrt{k^2 + 1} > k$ for every $k \ge 1$, it suffices to prove the bound for all sufficiently large $k$ (equivalently, to rule out $0 < \varepsilon \le c_* k^{-1/2}$ with $c_* > 0$ a sufficiently small absolute constant, and $\varepsilon \le \varepsilon_0$ small). Complete the packing $\mathcal{P}$ outside $D = [0, k+\varepsilon]^2$ using Karakuş's four corner-anchored exterior axis-parallel grids (`RealExteriorGrid.lean`), which cover $\mathbb{R}^2 \setminus D$ with zero uncovered area and zero inclination.
 
-Fix $C_0 := 10^4$, and split the angular energy at $2C_0\varepsilon$:
+Fix $C_0 := 5000$ (`slitThresholdConst` in `SlitStability.lean`), and split the angular energy at $2C_0\varepsilon = 10000\varepsilon$:
 $$X := \sum_{\alpha_Q < 2C_0\varepsilon} \alpha_Q^2, \qquad Z_+ := \sum_{\alpha_Q \ge 2C_0\varepsilon} \alpha_Q^2.$$
 By (1) and Theorem 1,
 $$m + Y \;\le\; 8\varepsilon(X + Z_+). \tag{4}$$
@@ -157,19 +159,20 @@ Define $g_0^+(Q) := (\alpha_Q - C_0\varepsilon)_+$ on each tile $Q$ of the compl
 > **Lemma 3.1 (Slit-immune local orientation stability).** *There exist absolute constants $\varepsilon_0 > 0$ and $C_1 > 0$ such that for all $\varepsilon \in (0, \varepsilon_0]$, every $p \in \mathbb{R}^2$, and any two tiles $Q, Q'$ in the completed packing meeting $B(p, 4)$,*
 > $$\bigl|g_0^+(Q) - g_0^+(Q')\bigr| \;\le\; C_1\, w_{\mathrm{out}}(p).$$
 
-*Proof of Lemma 3.1.* Suppose not. Then for each $n \ge 1$ there exist $\varepsilon_n \in (0, 1/n]$, a translated completed packing $\mathcal{P}_n$ (shifted so $p = 0$, with $S_{\varepsilon_n}$ translated accordingly), and tiles $Q_n, Q'_n$ meeting $B(0, 4)$ such that $\Delta_n := |g_0^+(Q_n) - g_0^+(Q'_n)| > n W^{\mathrm{out}}_n$, where $W^{\mathrm{out}}_n := \mathrm{Area}((U_n \setminus S_{\varepsilon_n}) \cap B(0, 10))$. Since $\Delta_n \le \pi/4$, we have $W^{\mathrm{out}}_n \to 0$, and because $\mathrm{Area}(S_{\varepsilon_n} \cap B(0, 10)) \le 400\varepsilon_n \to 0$, the full local waste $W_n := \mathrm{Area}(U_n \cap B(0, 10)) \to 0$ as well.
+*Proof of Lemma 3.1 (following `SlitStability.lean`).* Suppose not. Then for each $n \ge 1$ there exist $\varepsilon_n \in (0, 1/n]$, a translated completed packing $\mathcal{P}_n$ (shifted so $p = 0$, with $S_{\varepsilon_n}$ translated accordingly), and tiles $Q_n, Q'_n$ meeting $B(0, 4)$ such that $\Delta_n := |g_0^+(Q_n) - g_0^+(Q'_n)| > n W^{\mathrm{out}}_n$, where $W^{\mathrm{out}}_n := \mathrm{Area}((U_n \setminus S_{\varepsilon_n}) \cap B(0, 10))$. Since $\Delta_n \le \pi/4$, we have $W^{\mathrm{out}}_n \to 0$, and because $\mathrm{Area}(S_{\varepsilon_n} \cap B(0, 10)) \le 400\varepsilon_n \to 0$, the full local waste $W_n := \mathrm{Area}(U_n \cap B(0, 10)) \to 0$ as well.
 
-By compactness (exact same extraction as Karakuş's `exists_diskPackingLimit`), a subsequence converges to a zero-waste tiling of $B(0, 8)$ by closed unit squares with pairwise disjoint interiors. In *every* zero-waste tiling of an open disk by unit squares, all squares are parallel and every unit edge of a tile is met by at most two adjacent tiles (a third tile in the middle would have to fit width $1$ inside $< 1$); hence every tile shares an edge segment of length $\ge \frac12$ with a neighbor across each side. Therefore the limiting tiles $P_0, P_m$ (limits of $Q_n, Q'_n$, with centers in $B(0, 5)$) are connected inside $B(0, 7)$ by a chain $P_0, P_1, \dots, P_m$ with $m \le 20$ where every consecutive pair shares a common edge segment of length $\ge \frac12$. Choose a closed sub-interval $I_i$ of length $\ell = \frac13$ strictly inside each common edge, separated from all other limiting tiles and vertices.
+By compactness (exact same extraction as Karakuş's `exists_diskPackingLimit`), a subsequence converges to a zero-waste tiling of $B(0, 10)$ by closed unit squares with pairwise disjoint interiors, in which all limiting tiles are parallel and any two tiles in $B(0, 7)$ are joined by a finite shared-segment contact chain (`contact_chain_of_disk_cover`).
+* If the common limiting inclination is **strictly positive**, then for large $n$ every tile along the contact chain already has inclination bounded away from $0$, so every shared-segment contact (of whatever fixed positive length $\ell_i > 0$) directly satisfies Case 2 below once $\varepsilon_n$ is small enough.
+* If the common limiting inclination is **$0$** (the limit tiling is axis-parallel), we apply a **1-step axis-parallel detour lemma** (`axisParallel_detour_longAligned`): whenever two axis-parallel tiles in a zero-waste disk tiling share a short edge segment of length $< \frac12$, a third tile directly adjacent to both creates a 2-step detour whose contacts each have shared-edge length $\ge \frac12$. Thus the limiting tiles $P_0, P_m$ (limits of $Q_n, Q'_n$) are joined inside $B(0, 9)$ by a finite chain of contacts of length $\ge \frac12$, inside each of which we fix a closed sub-interval $I_i$ of explicit length $\ell = \frac13$ strictly separated from vertices.
 
-For large $n$, let $P_{i,n} \to P_i$, and consider any step $i$ with $|g_0^+(P_{i,n}) - g_0^+(P_{i+1,n})| > 0$. Then $\max(\alpha_{P_{i,n}}, \alpha_{P_{i+1,n}}) > C_0\varepsilon_n$, and $\delta_{i,n} := d_{\pi/2}(\theta_{P_{i,n}}, \theta_{P_{i+1,n}}) \ge |g_0^+(P_{i,n}) - g_0^+(P_{i+1,n})|$. As in Karakuş's `lem:geo`, in coordinates where the limiting edge is horizontal, the facing edges of $P_{i,n}$ and $P_{i+1,n}$ over $I_i$ are affine graphs $f \le g$ on $[0, \frac13]$ with $|g' - f'| \ge \delta_{i,n}$ and the region $T_{i,n}$ between them lies in $U_n \cap B(0, 8)$. Shifting down if needed, $T_{i,n}$ contains a right-triangle-like wedge $T'_{i,n} = \{(t, s) : 0 \le t \le \frac13,\ 0 \le s \le t\,\delta_{i,n}\}$ (up to reflecting $t \mapsto \frac13 - t$) whose base runs along one of the two tile edges.
+For large $n$, let $P_{i,n} \to P_i$, and consider any step $i$ with $|g_0^+(P_{i,n}) - g_0^+(P_{i+1,n})| > 0$. Then $\max(\alpha_{P_{i,n}}, \alpha_{P_{i+1,n}}) > C_0\varepsilon_n = 5000\varepsilon_n$, and the slope difference $\sigma_{i,n}$ of the facing edges over $I_i$ satisfies $\sigma_{i,n} \ge |\alpha_{P_{i,n}} - \alpha_{P_{i+1,n}}| \ge |g_0^+(P_{i,n}) - g_0^+(P_{i+1,n})|$. As in Karakuş's `lem:geo`, in coordinates where the limiting edge is horizontal, the facing edges of $P_{i,n}$ and $P_{i+1,n}$ over $I_i$ bound a wedge $T_{i,n} \subset U_n \cap B(0, 10)$ of base length $\ell$ (with $\ell = \frac13$ in the axis-parallel case) and area $\ge \frac12 \ell^2 \sigma_{i,n}$.
 
-* **Case 1 ($\delta_{i,n} \ge 1000\varepsilon_n$):** $\mathrm{Area}(T'_{i,n}) = \frac{1}{18}\delta_{i,n}$. Any horizontal (resp. vertical) slit of width $\varepsilon_n$ covers at most $\frac13\varepsilon_n$ (resp. $\frac13\varepsilon_n$ or $\varepsilon_n\delta_{i,n}$) of $T'_{i,n}$; specifically, $T'_{i,n}$ lies in a bounding box of dimensions $\le \frac12 \times \frac12$, which meets at most one horizontal and one vertical slit of $S_{\varepsilon_n}$, of total area in $T'_{i,n}$ at most $2 \cdot \frac13 \varepsilon_n \le \frac{2}{3000}\delta_{i,n} \ll \frac{1}{18}\delta_{i,n}$. Thus $\mathrm{Area}(T'_{i,n} \setminus S_{\varepsilon_n}) \ge \frac{1}{36}\delta_{i,n}$.
-* **Case 2 ($\delta_{i,n} < 1000\varepsilon_n$):** Then *both* tiles have inclination $\ge (C_0 - 1000)\varepsilon_n = 9000\varepsilon_n$, so the base edge of $T'_{i,n}$ makes angle $\phi \in [9000\varepsilon_n, \frac{\pi}{2} - 9000\varepsilon_n]$ with the coordinate axes. Slice $T'_{i,n}$ parallel to its base at perpendicular height $u \in [0, \frac16\delta_{i,n}]$, where the slice is a straight segment of length $L(u) = \frac13 - \frac{u}{\delta_{i,n}} \ge \frac16$. A segment of length $L \le \frac13$ at angle $\phi$ spans vertical height $L\sin\phi$ and horizontal width $L\cos\phi$, so it meets at most $L\sin\phi + 1$ horizontal slits (each in length $\varepsilon_n/\sin\phi$) and at most $L\cos\phi + 1$ vertical slits (each in length $\varepsilon_n/\cos\phi$). Total length inside $S_{\varepsilon_n}$ is at most
-  $$2L\varepsilon_n + \frac{\varepsilon_n}{\sin\phi} + \frac{\varepsilon_n}{\cos\phi} \;\le\; \frac23\varepsilon_n + \frac{2\varepsilon_n}{9000\varepsilon_n} + 4\varepsilon_n \;<\; \frac{1}{12} \;\le\; \frac12 L(u)$$
-  for $\varepsilon_n$ small. Integrating over $u \in [0, \frac16\delta_{i,n}]$ gives
-  $$\mathrm{Area}(T'_{i,n} \setminus S_{\varepsilon_n}) \;\ge\; \int_0^{\frac16\delta_{i,n}} \frac12 L(u)\,du \;\ge\; \frac{1}{72}\delta_{i,n}.$$
+* **Case 1 ($\sigma_{i,n} \ge 400\varepsilon_n / \ell^2$, i.e. $\sigma_{i,n} \ge 3600\varepsilon_n$ for $\ell = \frac13$):** The wedge has area $\ge \frac12\ell^2\sigma_{i,n}$ while $S_{\varepsilon_n}$ meets its bounding box in area $O(\varepsilon_n)$, which is strictly smaller than $\frac14\ell^2\sigma_{i,n}$ by the threshold $400\varepsilon_n/\ell^2$. Thus $\mathrm{Area}(T_{i,n} \setminus S_{\varepsilon_n}) \gtrsim \ell^2\sigma_{i,n}$.
+* **Case 2 ($\sigma_{i,n} < 400\varepsilon_n / \ell^2$, i.e. $\sigma_{i,n} < 3600\varepsilon_n$ for $\ell = \frac13$):** Then *both* tiles have inclination $> (5000 - 3600)\varepsilon_n = 1400\varepsilon_n \ge 600\varepsilon_n = 200\varepsilon_n/\ell$ (and in the strictly-positive-limit branch, inclination is $\Omega(1) \ge 200\varepsilon_n/\ell_i$ for all large $n$). Slicing the wedge parallel to its base edge (which makes angle $\phi \in [200\varepsilon_n/\ell,\, \frac{\pi}{2} - 200\varepsilon_n/\ell]$ with the coordinate axes), each slice of length $L \ge \ell/2$ crosses $S_{\varepsilon_n}$ in total length at most
+  $$2L\varepsilon_n + \frac{\varepsilon_n}{\sin\phi} + \frac{\varepsilon_n}{\cos\phi} \;\le\; \frac12 L$$
+  for $\varepsilon_n$ small. Integrating across the wedge gives $\mathrm{Area}(T_{i,n} \setminus S_{\varepsilon_n}) \gtrsim \ell^2 \sigma_{i,n}$.
 
-In both cases $W^{\mathrm{out}}_n \ge \frac{1}{72}\delta_{i,n}$, so summing over $i = 0, \dots, m - 1$ ($m \le 20$) gives $\Delta_n \le 1440\,W^{\mathrm{out}}_n$, contradicting $\Delta_n > n W^{\mathrm{out}}_n$ for $n > 1440$. $\blacksquare$
+In both cases $|g_0^+(P_{i,n}) - g_0^+(P_{i+1,n})| \le C_i W^{\mathrm{out}}_n$ for each step along the finite chain; summing over the finitely many pairs of retained tiles yields a contradiction with $\Delta_n > n W^{\mathrm{out}}_n$. $\blacksquare$
 
 **Covered-only smoothing and Sobolev bound.** Let $\mathcal{C} := \bigcup_{Q} Q$ be the covered union of the completed packing, and let $\varphi \ge 0$ be a smooth unit-integral kernel supported in $B(0, 3)$ and strictly positive on $B(0, 2)$. Define $D_\varphi(p) := \int_{\mathcal{C}} \varphi(p - q)\,dq$, and pick a smooth cutoff $\psi : [0,1] \to [0,1]$ with $\psi = 0$ on $[0, \frac14]$ and $\psi = 1$ on $[\frac12, 1]$. Set
 $$g^+(p) := \psi\bigl(D_\varphi(p)\bigr)\,\frac{\int_{\mathcal{C}} \varphi(p-q)\,g_0^+(q)\,dq}{D_\varphi(p)}$$
@@ -226,7 +229,7 @@ In $[0, k+\varepsilon]^2$, empirical low-$f$ packings are dominated by a **singl
 * Keeping the orthogonal direction axis-parallel parks its $k\varepsilon$ waste inside $S_\varepsilon$ ($Y = 0$), paying non-slit waste $Y$ only along the single band.
 * Compressing $w+1$ squares into width $w + \varepsilon$ needs $\frac12 w\theta^2 \approx 1$, so $\theta \approx \sqrt{2/w} \ge \sqrt{2/k}$, and the band's angular energy is $Z_+ = kw\theta^2 \approx 2k$ (independent of $w, \theta$).
 * Under slit-immune Sobolev rigidity ($Z_+ \lesssim Y^2$), $2k \lesssim Y^2 \implies Y \gtrsim \sqrt{k}$, matching $2k\varepsilon \gtrsim \sqrt{k} \iff \varepsilon \gtrsim k^{-1/2}$.
-* In an **infinite strip** $[0, L] \times [0, k+\varepsilon]$ ($L \to \infty$), tilted $(k+1)$-columns at angle $\theta = \sqrt{2/k}$ achieve density $(k+1)\cos\theta = k + \varepsilon - \sin\theta > k$ as soon as $\varepsilon > \sqrt{2/k}$, so $k^{-1/2}$ is actually **sharp** for any argument that does not capture the band's endcap cost ($w^{3/4}$). In a square, balancing sawtooth waste ($k\theta$) against endcap waste ($w^{3/4}$) forces $w \sim k^{4/5}$, $\theta \sim k^{-2/5}$, and $Y \gtrsim k^{3/5}$ (corresponding to slit-immune Fourier rigidity $Z_{+,\le Y^{-2/3}} \lesssim Y^{5/3}$), yielding $\varepsilon \gtrsim k^{-2/5}$.
+* In an **infinite strip** $[0, L] \times [0, k+\varepsilon]$ ($L \to \infty$), periodic tilted $(k+1)$-columns at angle $\theta$ have height $(k+1)\cos\theta + \sin\theta \le k + \varepsilon$ and horizontal density $(k+1)\cos\theta > k$; hence the strip beats the $L \times k$ grid once $\varepsilon > \sin\theta_*$ where $(k+1)\cos\theta_* = k$, i.e. $\varepsilon > \frac{\sqrt{2k+1}}{k+1} \approx \sqrt{2/k}$. Thus $k^{-1/2}$ is **sharp** for any argument that does not capture the band's endcap cost ($w^{3/4}$). In a square, balancing sawtooth waste ($k\theta$) against endcap waste ($w^{3/4}$) forces $w \sim k^{4/5}$, $\theta \sim k^{-2/5}$, and $Y \gtrsim k^{3/5}$ (corresponding to slit-immune Fourier rigidity $Z_{+,\le Y^{-2/3}} \lesssim Y^{5/3}$), yielding $\varepsilon \gtrsim k^{-2/5}$.
 
 ### The unified slit-vanishing test $H_\varepsilon$ **[measured]**
 To eliminate the unweighted uncovered error $E$ in Step 3 of Theorem 3, zero out $S_\varepsilon$ inside the diagonal mode itself:
@@ -252,6 +255,6 @@ All three tiers are formalized and verified in `lean-above-int/` (Lean `v4.36.0`
 | **Tier 2** | `AboveInt/RigidityAboveInteger.lean` | `exists_extra_add_nonSlitWaste_le_rpow`, `exists_minimumSide_extra_rigidity` | 1,116 |
 | **Tier 3** | `AboveInt/SlitStability.lean` | `exists_slit_orientation_stability` (Lemma 3.1, with threshold $C_0 = 5000$ and $\ell = \frac13$ axis-parallel detour chain) | 2,169 |
 | **Tier 3** | `AboveInt/SlitEnergy.lean` | `exists_largeSlitEnergy_le_sq` ($Z_+ \le C_2 Y^2$ via covered-only smoothing + 2D FTC Sobolev) | 954 |
-| **Tier 3** | `AboveInt/SqrtAboveInteger.lean` | `exists_minimumSide_extra_sqrt_of_ge_one`, `exists_minimumSide_extra_sqrt`, `exists_minimumSide_extra_combined` | 872 |
+| **Tier 3** | `AboveInt/SqrtAboveInteger.lean` | `exists_minimumSide_extra_sqrt_of_ge_one`, `exists_minimumSide_extra_sqrt`, `exists_minimumSide_extra_combined`, `exists_packingNumber_eq_sq_just_above_int` | 900 |
 
 *(Note: Theorem 1's constants are explicit and sharp; Theorems 2 and 3 inherit non-constructive existential constants from compactness via `exists_diskPackingLimit`.)*

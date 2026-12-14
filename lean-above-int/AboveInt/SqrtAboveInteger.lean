@@ -867,4 +867,34 @@ theorem exists_minimumSide_extra_combined :
       (mul_nonneg (Real.rpow_nonneg (Nat.cast_nonneg m) _)
         (Real.rpow_nonneg (Nat.cast_nonneg k) _))).trans h2'
 
+/-- **Exact-value corollary (grid optimality just above every integer):**
+There exists a universal constant `c > 0` such that for every integer `k ≥ 1` and every side length
+`x` with `k ≤ x < k + c * k ^ (-(1 / 2))`,
+- no packing of `k ^ 2 + 1` unit squares fits in `[0, x]²`,
+- `packingNumber x x = k ^ 2` (the `k × k` axis-parallel grid is optimal), and
+- `minimumWaste x = x ^ 2 - k ^ 2`. -/
+theorem exists_packingNumber_eq_sq_just_above_int :
+    ∃ c : ℝ, 0 < c ∧ ∀ k : ℕ, 1 ≤ k → ∀ x : ℝ,
+      (k : ℝ) ≤ x → x < (k : ℝ) + c * (k : ℝ) ^ (-(1 / 2 : ℝ)) →
+      ¬ Nonempty (Packing (Fin (k ^ 2 + 1)) x x) ∧
+      packingNumber x x = k ^ 2 ∧
+      minimumWaste x = x ^ 2 - (k : ℝ) ^ 2 := by
+  obtain ⟨c, hc, h⟩ := exists_minimumSide_extra_sqrt
+  refine ⟨c, hc, fun k hk x hkx hx => ?_⟩
+  have hx0 : 0 ≤ x := (Nat.cast_nonneg k).trans hkx
+  have hnot : ¬ Nonempty (Packing (Fin (k ^ 2 + 1)) x x) := by
+    intro hpack
+    have hle : minimumSide (k ^ 2 + 1) ≤ x := minimumSide_le_iff.mpr ⟨hx0, hpack⟩
+    linarith [h k hk]
+  have hle_sq : packingNumber x x ≤ k ^ 2 := by
+    by_contra hgt
+    push Not at hgt
+    exact hnot ((nonempty_packing_iff hx0 hx0).mpr hgt)
+  have hge_sq : k ^ 2 ≤ packingNumber x x := by
+    have h1 := packingNumber_mono hx0 hx0 hkx hkx
+    simpa [packingNumber_integer_rect, sq] using h1
+  have hnum : packingNumber x x = k ^ 2 := le_antisymm hle_sq hge_sq
+  refine ⟨hnot, hnum, ?_⟩
+  simp [minimumWaste, hnum, sq]
+
 end AboveInt
