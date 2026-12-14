@@ -36,7 +36,11 @@ Tiers 1–2 below complete Karakuş's stated programme; our new contributions ar
    * a **slit-immune local orientation stability lemma** + covered-only normalized smoothing giving $Z_+ = \sum_{\theta_Q \ge 2C_0\varepsilon} \theta_Q^2 \lesssim Y^2$,
    * Karakuş's stopped-flow phase defect at a **fixed constant** $\tau = \tau_0$, and
    * a **single unweighted diagonal Fourier mode** $\iint_D e^{2\pi i(x+y)} = O(\varepsilon^2)$.
-4. **Unified slit-vanishing test $H_\varepsilon$ & the $k^{-1/2} \to k^{-2/5}$ barrier (§5, [measured] / diagnostic):** Combining $W_\varepsilon$ with a slit-zeroed diagonal mode $\Phi(x,y) = \phi(x)\phi(y)$ eliminates all grid-aligned tilts outright and reduces the entire range $\varepsilon \ll k^{-5/11}$ to bounding $M = \#\{Q \subset B_x \cup B_y : \theta_Q < 2C_0\varepsilon\}$. We also identify the exact $k^{3/4} \times k$ tilted-block obstruction at $\theta = \varepsilon = k^{-1/2}$ and its connection to empirical single-band low-$f$ packings.
+4. **Explicit constants, zero compactness (Theorem 4, [lean-verified]):** Replacing compactness (`exists_diskPackingLimit`) by a direct vertex-free strip decomposition + Cauchy–Schwarz + L-bridge chain + 1-tile axis-parallel wall extension gives an explicit quadratic angular-energy bound for every packing $P$ in $[0, a] \times [0, b]$ ($a, b \ge 0$),
+   $$\mathcal{A}(P) \;\le\; 235{,}300{,}000 \cdot E(P)^2,$$
+   yielding fully explicit all-$k$ lower bounds in both the just-above-integer and Roth–Vaughan half-integer regimes:
+   $$s(k^2 + m) - k \;\ge\; \frac{1}{2600}\, m^{1/3} k^{-2/3} \quad (k \ge 1,\; 1 \le m \le k), \qquad W\!\left(k + \tfrac12\right) \;\ge\; \frac{1}{28000}\,\sqrt{k} \quad (k \ge 1).$$
+5. **Unified slit-vanishing test $H_\varepsilon$ & the $k^{-1/2} \to k^{-2/5}$ barrier (§5, [measured] / diagnostic):** Combining $W_\varepsilon$ with a slit-zeroed diagonal mode $\Phi(x,y) = \phi(x)\phi(y)$ eliminates all grid-aligned tilts outright and reduces the entire range $\varepsilon \ll k^{-5/11}$ to bounding $M = \#\{Q \subset B_x \cup B_y : \theta_Q < 2C_0\varepsilon\}$. We also identify the exact $k^{3/4} \times k$ tilted-block obstruction at $\theta = \varepsilon = k^{-1/2}$ and its connection to empirical single-band low-$f$ packings.
 
 ---
 
@@ -256,5 +260,6 @@ All three tiers are formalized and verified in `lean-above-int/` (Lean `v4.36.0`
 | **Tier 3** | `AboveInt/SlitStability.lean` | `exists_slit_orientation_stability` (Lemma 3.1, with threshold $C_0 = 5000$ and $\ell = \frac13$ axis-parallel detour chain) | 2,169 |
 | **Tier 3** | `AboveInt/SlitEnergy.lean` | `exists_largeSlitEnergy_le_sq` ($Z_+ \le C_2 Y^2$ via covered-only smoothing + 2D FTC Sobolev) | 954 |
 | **Tier 3** | `AboveInt/SqrtAboveInteger.lean` | `exists_minimumSide_extra_sqrt_of_ge_one`, `exists_minimumSide_extra_sqrt`, `exists_minimumSide_extra_combined`, `exists_packingNumber_eq_sq_just_above_int` | 900 |
+| **Explicit** | `AboveInt/ExplicitCoarse.lean` | `angularEnergy_le_explicit_sq` ($\mathcal{A} \le 2.353 \times 10^8 E^2$), `minimumSide_extra_explicit_coarse` ($\frac{1}{2600} m^{1/3} k^{-2/3}$), `minimumWaste_halfInteger_explicit_sqrt` ($W(k+\frac12) \ge \frac{1}{28000}\sqrt{k}$); **zero compactness** | 2,646 |
 
-*(Note: Theorem 1's constants are explicit and sharp; Theorems 2 and 3 inherit non-constructive existential constants from compactness via `exists_diskPackingLimit`.)*
+*(Note: Theorem 1 and `ExplicitCoarse.lean` have fully explicit constants and do not invoke compactness; Theorems 2 and 3 inherit non-constructive existential constants from compactness via `exists_diskPackingLimit`. In `ExplicitCoarse.lean`, stepping horizontally at pitch $h = \frac52$ with probe radius $\rho = \frac{1}{100}$ uses an L-bridge $Q_m \to Q'_m \to Q_{m+1}$ via the corner box $[x_m - \rho, x_m + \rho] \times [y_{m+1} - \rho, y_{m+1} + \rho]$ to guarantee overlap width $\ge \frac{7}{25}$ on both legs, plus a 1-tile axis-parallel right-wall extension, avoiding any exterior-grid construction or compactness.)*
