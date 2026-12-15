@@ -682,7 +682,7 @@ def cap(name, run=False, pending=False):
     return db.execute('SELECT max_run, max_pending FROM campaign WHERE name=?', (name,)).fetchone()
 
 
-def ls(show_done=5):
+def ls(show_done=5, prefix=None):
     db = connect()
     rows = db.execute("SELECT name, prio, status, note, units, fails, cpu, wall, max_wall, repeat IS NOT NULL, budget_h, max_run, max_pending, "
                       "(SELECT COUNT(*) FROM unit u WHERE u.campaign=c.name AND state='running'), "
@@ -691,15 +691,20 @@ def ls(show_done=5):
                       "(SELECT COUNT(*) FROM unit u WHERE u.campaign=c.name AND state='held'), owner, ro_cmd IS NOT NULL FROM campaign c "
                       "ORDER BY status='done', status!='active', CASE WHEN status='active' THEN prio ELSE 0 END, t0 DESC",
                       (time.time(),)).fetchall()
+    if prefix:
+        rows = [r for r in rows if r[0].startswith(prefix)]
+        show_done = len(rows)
     names = {v: k for k, v in PRIO.items()}         # (a prio outside PRIO, from a newer tasks.py: shown as its number)
     orph = {d['name']: d for d in orphans(db)}
     print(f'{"campaign":24s} {"prio":6s} {"status":9s} {"run":>4s} {"wait":>6s} {"units":>7s} {"fail":>5s} {"CPU-h":>8s} '
           f'{"mean s":>7s} {"max s":>6s}')
     ended = 0
+    tot_n = tot_u = tot_f = 0; tot_cpu = 0.0
     for r in rows:
         ended += r[2] == 'done'
         if r[2] == 'done' and ended > show_done:
             continue
+        tot_n += 1; tot_u += r[4]; tot_f += r[5]; tot_cpu += r[6]
         held, owner, ro = r[-3:]; r = r[:-3]
         mr, mp = r[11], r[12]; r = r[:11] + r[13:]          # caps; then the columns as before
         n = r[4] + r[5]
@@ -715,6 +720,8 @@ def ls(show_done=5):
         flag += '  ORPHAN' if r[0] in orph else ''
         print(f'{r[0]:24s} {names.get(r[1], str(r[1])):6s} {r[2]:9s} {r[11]:4d} {"repeat" if r[9] else r[13]:>6} {r[4]:7d} {r[5]:5d} '
               f'{r[6] / 3600:8.2f} {r[7] / max(n, 1):7.1f} {r[8]:6.0f}{budget}{flag}{"  " + r[3] if r[3] else ""}')
+    if prefix:
+        print(f'total ({prefix}*): {tot_n} campaigns, {tot_u} ok, {tot_f} fail, {tot_cpu / 3600:.3f} CPU-h')
     run = db.execute("SELECT COUNT(*) FROM unit WHERE state='running'").fetchone()[0]
     cap, outside = limit(db), max(0, runnable() - run)
     print(f'limit {cap}; running units {run}; outside load ~{outside}; idle ~{max(0, cap - run - outside)}')
@@ -942,7 +949,7 @@ def main():
     p = sp.add_parser('repeat'); p.add_argument('name'); p.add_argument('--budget', type=float); p.add_argument('--every', type=float)
     p.add_argument('--prio', default='low', choices=PRIO); p.add_argument('--cwd'); p.add_argument('--group')
     p.add_argument('--then'); p.add_argument('--owner')
-    sp.add_parser('ls')
+    p = sp.add_parser('ls'); p.add_argument('--prefix'); p.add_argument('--all', action='store_true')
     p = sp.add_parser('fair'); p.add_argument('--rule', choices=RULES)
     p = sp.add_parser('wait'); p.add_argument('name', nargs='+'); p.add_argument('--any', action='store_true')
     p.add_argument('--timeout', type=float); p.add_argument('--status', action='store_true')
@@ -986,7 +993,7 @@ def main():
         if a.budget:
             hint(a.name)
     elif a.cmd == 'ls':
-        ls()
+        ls(show_done=10**9 if a.all else 5, prefix=a.prefix)
     elif a.cmd == 'fair':
         if a.rule:
             connect().execute("INSERT OR REPLACE INTO ctl VALUES ('fair', ?)", (RULES.index(a.rule),))
