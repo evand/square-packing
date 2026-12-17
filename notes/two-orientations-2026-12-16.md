@@ -1,10 +1,10 @@
 # Two orientations just above an integer (2026-12-16)
 
-Working note. Theorem 5 had one referee pass by a separate AI agent (2026-12-16; its repairs are included); §5 has had no review. No human review, nothing in Lean. Continues the conjecture in §2 of [`clean-band-2026-12-16.md`](clean-band-2026-12-16.md).
+Working note. Theorem 5 had one referee pass by a separate AI agent (2026-12-16; its repairs are included); §§5–6 have had no review. No human review, nothing in Lean. Continues the conjecture in §2 of [`clean-band-2026-12-16.md`](clean-band-2026-12-16.md).
 
 > **Conjecture.** If $k^2+1$ unit squares, each at angle $0$ or at one common angle $\theta\in(0,\pi/4]$, fit in $[0,k+\varepsilon]^2$, then $\varepsilon\ge c\,k^{-1/3}$.
 
-**Status.** Proved here for packings whose tilted squares form straight rows (or columns) with a free end (Theorem 5), and for a bounded number of crossing straight bands (Theorem 7), given the cited parts of Karakuş, *One more square above a grid*
+**Status.** Proved here for packings whose tilted squares form straight rows (or columns) with a free end (Theorem 5), for two crossing straight bands (Corollary 8), and for two crossing bands that taper (Theorem 10); tilts $+\theta$ and $-\theta$ may be mixed (§6). Given the cited parts of Karakuş, *One more square above a grid*
 (`Hakkush-07/square-packing@8be3389`, cited as [K]; his notation). The general case is open and reduces to Lemma L.
 
 Notation: $E$ uncovered area, $Y$ uncovered area outside the $\varepsilon$-slits, $T$ the set of tilted squares, $z_h,z_v$ the phases of a square against the two families of
@@ -133,10 +133,50 @@ should give the bound for $p$ vertical and $q$ horizontal straight bands, with a
 **Does a crossing help the constant?** [Heuristic.] Count waste to leading order: $\theta/2$ per unit of band border, $g/2$ per band end, nothing in the shared block. One band and two crossing bands then need the same $\varepsilon$ to
 leading order, $3/(2k)^{1/3}$. The crossing saves border of cost about $g\theta$, but one band alone saves $g\varepsilon$ of slit area, and $\varepsilon\approx1.5\,\theta$. So in this model the crossing is worse, by about $\theta^2/4\approx.63\,k^{-2/3}$.
 
-*Check.* `ends.py` minimises the waste in Lemma 6 over starting phases, with the worst half of the heights blocked: at least $.080$ per unit length, against $.03$.
+*Check.* `two-orientations-2026-12-16/ends.py` minimises the waste in Lemma 6 over starting phases, with the worst half of the heights blocked: at least $.080$ per unit length, against $.03$.
 
-## 6. What is left of the conjecture
+## 6. Opposite tilts and tapered bands
 
-1. Many bands: the constants above get worse with the number of bands.
-2. Blocked regions not tied to a long exposed end, for example a column band that tapers to a point or ends in a staircase of short columns.
+**Opposite tilts.** Theorems 5 and 7, Lemma 6 and Corollary 8 hold with the same proofs if each row or column has tilt $+\theta$ or $-\theta$. In (1), [K, Lemma 3] depends only on $|\theta|$. In (a), $g$ averages $|\alpha|$ and $|f|\le C\theta$, so the
+bounds for $q$ and $B_x$ do not change, and $z_v$ turns at rate $\pm\tan\theta$, constant along each row. In (b)–(d) a tilted square lowers $\Phi$ by $1-\cos\theta$ for either sign. So a junction of two arms at opposite
+tilts cannot improve the exponent either, within these classes.
+
+**Tapered crossing.** One band of rows and one band of columns cross, each at tilt $\pm\theta$. Blocked rows and columns lie in the shared block. On one side of the block number the columns $1,2,\dots$ going outwards, and assume:
+- neighbouring columns have only uncovered area between them, and the range of heights of each contains that of the next;
+- for at least $\frac34$ of the points of each column's top, and of its bottom, the vertical segment to the wall meets no other tilted square (true if each step of the taper is at most $\frac14\cot\theta$);
+- at the heights the taper has left, the horizontal segment to the side wall meets no other tilted square.
+
+Assume the same for the rows on one side of the block. Let $\ell$ and $b$ be the lengths of the first column and the first row, and let at most $A\,\ell\,b$ squares lie in blocked rows and columns. The band may be cut off at any point, or
+run down to nothing.
+
+**Lemma 9.** Let $E\le c_0\varepsilon^{-2}$. Then $\ell\le100/\theta$, or $\ell^2\le2000\,E/\theta$, or $Y\ge.01\,\ell$. The same holds for $b$.
+
+*Proof.* Suppose the first two fail. Let $N$ be the number of columns before the first one shorter than $\ell/2$.
+1. *$N$ is small.* For at least half of the $s$ in a column, the vertical path through it is clear at both ends. The path crosses a whole number of squares, so its gaps add up to $\varepsilon+j(1-\cos\theta)$ plus an integer, where $j$ is the
+   number of tilted squares. By (a) $j(1-\cos\theta)<\frac12$, so the integer is not negative. So each of the $N$ columns has waste at least about $\frac12\cdot\frac{\ell}{2}\cdot\frac{\theta^2}2$ on its paths. A point lies on paths of at most two
+   columns, by the argument in (d). Hence $N\theta^2\le20E/\ell\le\ell\theta/100$.
+2. *Gaps between columns.* Let $\Sigma$ be the total gap between neighbours among the first $N$. They face each other over a length of about $\ell/2$, along which the gap drifts sideways through many periods. So the slits hide only a small part, and
+   $Y\ge.4\,\ell\,\Sigma$. If $\Sigma\ge\frac12$ we are done.
+3. *The end.* Let $S$ be the heights covered by column 1 but not by column $N+1$; $|S|\ge.49\,\ell$. From the side wall, a horizontal line at height $y\in S$ meets only upright squares and gaps, then the side of one of the first $N$
+   columns. (It meets a top or bottom edge instead for a set of heights of size at most $2N\theta\le.02\,\ell$.) The phase of that point is $\mp y\tan\theta+r(y)$. Here $r$ changes only when the column changes, by $\sec\theta-1$ plus the
+   gap per column, and is monotone on the upper and on the lower part of $S$. Its total variation is at most $v=N\theta^2+2\Sigma\le.02\,\ell\theta$. The phase is in $[0,.1)$ for at most $.1|S|+C/\theta+2v/\theta$ of the heights, less than
+   $.12\,\ell$ if the constant $100$ is taken large enough. At the others the waste outside the slits is at least $.09$, as in Lemma 6. $\blacksquare$
+
+> **Theorem 10.** A tapered crossing with $k^2+1$ squares in side $k+\varepsilon$ has $\varepsilon\ge c(A)\,k^{-1/3}$.
+
+*Proof.* Suppose $E\le c_0\varepsilon^{-2}$. As in Theorem 7, $m+Y\le C\varepsilon Y+X_B$ with $X_B=CA\,\varepsilon\theta^2\ell b$.
+- If $Y\ge.01\,\ell$: $\theta^2b\le C$ by (a), so $X_B\le CA\,\varepsilon\,Y\le\frac14Y$. The same if $Y\ge.01\,b$.
+- Otherwise $\ell$ and $b$ are both at most $C(\theta^{-1}+\sqrt{E/\theta})$, so $X_B\le CA\,\varepsilon\,(1+\theta E)\le CA\,(\varepsilon+2Kc_0)\le\frac14$.
+
+Either way $m=0$. $\blacksquare$
+
+*Meaning.* A taper can avoid the cost of an end only by keeping its edge in step with the grid. The edge of each column drifts sideways by $\theta$ per unit of height, and passing to the next column gives back only $\theta^2/2$. So the taper
+must be about $2/\theta$ times as long as the band is thick. Every column in it loses about $\ell\theta^2/2$ of waste, and that is too expensive.
+
+*Check.* `taper.py` finds the cheapest end by dynamic programming. If the taper gives back a fraction $q$ of the drift, the cost per unit height is about $\frac12(1-q)$: .50 at $q=0$, .48 at $q=.04$, .25 at $q=.5$, 0 at $q=1$.
+
+## 7. What is left of the conjecture
+
+1. Bands that are not nested tapers, above all slanted bands that climb about $\theta/2$ per unit length. Both their ends and their edges can stay in step with the grid.
+2. Many bands: the constants get worse with the number of bands.
 3. Tilted squares that do not form straight rows or columns, or rows broken into many short pieces.
