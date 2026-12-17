@@ -79,6 +79,9 @@ def import_paths(st: Store, paths, source, finder=None, ref=None, kind=None, sta
             c['unreadable'] += 1
             if not quiet: print(f'  unreadable {f}: {e!r}'[:160])
             continue
+        if pk is None and re.search(r'^n[-_]?0*\d+\.ya?ml$', b):       # 12-17: named like a witness, format not known: say so
+            c['unrecognised'] = c.get('unrecognised', 0) + 1
+            print(f'  not recognised as a packing: {f}'[:160])
         if pk is None or pk.n == 0 or (ns and pk.n not in ns):
             continue
         c['seen'] += 1

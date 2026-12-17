@@ -232,6 +232,33 @@ def parse(txt: str, strict=False) -> Packing | None:
     return None if p is None else validate(p, strict) if strict else p
 
 
+def _witness(w: dict, strict=False) -> Packing | None:
+    """the 'witness' mapping of a Squares Project witness file (YAML, or the same written as JSON)"""
+    if strict and len(w.get('squares') or ()) > MAX_N:
+        raise ValueError('too many squares')
+    if w['coordinates'].get('origin') != 'lower-left':
+        return None
+    sc = w.get('scalar') or {}
+    V = field_val(sc) if sc.get('kind') == 'algebraic-number-field' else side_val   # 11-05: field-element coordinates
+    S = V(w['side']); s_str = str(w['side']) if V is side_val else repr(S)
+    if w.get('representation') == 'center-basis':           # basis = direction (cos, sin), unnormalised
+        sq = [(V(q['center'][0]), V(q['center'][1]),
+               math.degrees(math.atan2(V(q['basis'][1]), V(q['basis'][0])))) for q in w['squares']]
+        return Packing(S, sq, s_str)
+    if w.get('representation') == 'corners':                # 4 corners in order: centre = mean, angle of edge 0->1
+        sq = []
+        for q in w['squares']:
+            C = [(V(a), V(b)) for a, b in q['corners']]
+            sq.append((sum(c[0] for c in C) / 4, sum(c[1] for c in C) / 4,
+                       math.degrees(math.atan2(C[1][1] - C[0][1], C[1][0] - C[0][0]))))
+        return Packing(S, sq, s_str)
+    if w.get('representation') != 'center-angle':
+        return None
+    f = 1.0 if w['coordinates']['angle_unit'] == 'degrees' else 180 / math.pi
+    sq = [(float(q['center'][0]), float(q['center'][1]), f * float(q['angle'])) for q in w['squares']]
+    return Packing(side_val(w['side']), sq, str(w['side']))
+
+
 def _parse(txt: str, strict=False) -> Packing | None:
     t0 = txt.lstrip()
     if t0.startswith('# sqcert') or t0.startswith('# sqpk'):
@@ -240,6 +267,8 @@ def _parse(txt: str, strict=False) -> Packing | None:
         d = json.loads(txt)
         if not isinstance(d, dict):
             return None
+        if isinstance(d.get('witness'), dict) and 'representation' in d['witness']:   # 12-17: a witness file in JSON syntax
+            return _witness(d['witness'], strict)
         if strict and len(d.get('squares') or ()) > MAX_N:
             raise ValueError('too many squares')
         if 's_exact' in d and 'squares' in d:                   # SQUISH cert.json: rational x, y, t = tan(theta/2)
@@ -262,30 +291,7 @@ def _parse(txt: str, strict=False) -> Packing | None:
         return Packing(float(s_str), [(float(x), float(y), math.degrees(float(t))) for x, y, t, *_ in rows], s_str)
     if 'witness:' in txt and 'representation' in txt:
         import yaml
-        w = yaml.safe_load(txt)['witness']
-        if strict and len(w.get('squares') or ()) > MAX_N:
-            raise ValueError('too many squares')
-        if w['coordinates'].get('origin') != 'lower-left':
-            return None
-        sc = w.get('scalar') or {}
-        V = field_val(sc) if sc.get('kind') == 'algebraic-number-field' else side_val   # 11-05: field-element coordinates
-        S = V(w['side']); s_str = str(w['side']) if V is side_val else repr(S)
-        if w.get('representation') == 'center-basis':           # basis = direction (cos, sin), unnormalised
-            sq = [(V(q['center'][0]), V(q['center'][1]),
-                   math.degrees(math.atan2(V(q['basis'][1]), V(q['basis'][0])))) for q in w['squares']]
-            return Packing(S, sq, s_str)
-        if w.get('representation') == 'corners':                # 4 corners in order: centre = mean, angle of edge 0->1
-            sq = []
-            for q in w['squares']:
-                C = [(V(a), V(b)) for a, b in q['corners']]
-                sq.append((sum(c[0] for c in C) / 4, sum(c[1] for c in C) / 4,
-                           math.degrees(math.atan2(C[1][1] - C[0][1], C[1][0] - C[0][0]))))
-            return Packing(S, sq, s_str)
-        if w.get('representation') != 'center-angle':
-            return None
-        f = 1.0 if w['coordinates']['angle_unit'] == 'degrees' else 180 / math.pi
-        sq = [(float(q['center'][0]), float(q['center'][1]), f * float(q['angle'])) for q in w['squares']]
-        return Packing(side_val(w['side']), sq, str(w['side']))
+        return _witness(yaml.safe_load(txt)['witness'], strict)
     lines = [l for l in txt.splitlines() if l.strip() and not l.startswith('#')]
     if not lines:
         return None
