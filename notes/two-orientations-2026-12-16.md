@@ -1,6 +1,6 @@
 # Two orientations just above an integer (2026-12-16)
 
-Working note. Theorem 5 had one referee pass by a separate AI agent (2026-12-16; its repairs are included); §§5–6 had a second such pass, also included; §7 has had none. No human review, nothing in Lean. Continues the conjecture in §2 of [`clean-band-2026-12-16.md`](clean-band-2026-12-16.md).
+Working note. Theorem 5 had one referee pass by a separate AI agent (2026-12-16; its repairs are included); §§5–6 had a second such pass, also included, and §7 a third, which found no error. No human review, nothing in Lean. Continues the conjecture in §2 of [`clean-band-2026-12-16.md`](clean-band-2026-12-16.md).
 
 > **Conjecture.** If $k^2+1$ unit squares, each at angle $0$ or at one common angle $\theta\in(0,\pi/4]$, fit in $[0,k+\varepsilon]^2$, then $\varepsilon\ge c\,k^{-1/3}$.
 
@@ -197,17 +197,20 @@ Here the tilted squares may lie anywhere. They may also have different tilts. Th
 
 At $\theta\asymp\varepsilon$ the theorem gives back $E\gtrsim\varepsilon^{-3/2}$ of [K]. The gain for smaller $\theta$ comes from using $\theta$ in place of [K]'s cutoffs $\lambda=K\varepsilon$ and $\tau=\sqrt\varepsilon$.
 
-*Proof.* Write $A=\sum_Q\alpha_Q^2$. Let $M$ count the tilted squares with both phases more than $.10$ from 0. Choose [K]'s $K$ larger than $K_1$. Then $b_Q=1$ for every square, and $C_\tau=C_\sigma=1$ since $g\le\theta$. So no cutoff is needed anywhere, and
-the terms with $Y/\lambda$ and $Y/\tau$ are absent. Constants $C$ depend on $K_1$ only.
+*Proof.* Write $A=\sum_Q\alpha_Q^2$. Let $M$ count the tilted squares with both phases more than $.10$ from 0. Choose [K]'s $K$ larger than $K_1$, and $\varepsilon_0$ small depending on $K_1$, so that
+$\theta\le K_1\varepsilon$ is below $\sqrt\varepsilon$ and below the absolute thresholds in [K] ($\eta$ in Lemma 3, $\sigma$ in Lemma 6, $1/100$ in the slice bound). Then $b_Q=1$ for every square. Also $g\le\theta$, since $g$ is at most an average of
+the $\alpha_Q$, so $C_\tau=C_\sigma=1$. So no cutoff is needed anywhere, and
+the terms with $Y/\lambda$ and $Y/\tau$ are absent. The constants $C$ are absolute; only $c_0$ and $\varepsilon_0$ depend on $K_1$.
 
 **Step 1: $A\le C\,(1+E+\theta E^2)$.** This is [K, §§3–6] with the following sizes.
-- $q=\sec g-1\le C\theta g$ and $|\nabla q|\le C\theta|\nabla g|$, so $\|q\|_1\le CE^2$ and $\|\nabla q\|_1\le C\theta E$. Thus [K]'s $D$ becomes $\theta E$. [K, Lemma 4] reads $\le CE$, and [K, (7)] reads $\sup_x\!\int|A_y|\,dy+\sup_y\!\int|B_x|\,dx\le C\theta E$,
+- $q=\sec g-1\le Cg^2$ and $|\nabla q|\le C\theta|\nabla g|$, so $\|q\|_1\le C\int g^2\le CE^2$ by [K, (5)], and $\|\nabla q\|_1\le C\theta E$. Thus [K]'s $D$ becomes $\theta E$. [K, Lemma 4] reads $\le CE$, and [K, (7)] reads $\sup_x\!\int|A_y|\,dy+\sup_y\!\int|B_x|\,dx\le C\theta E$,
   $\int|A_yB_x|\le C\theta^2E^2$, $\int(|A_x|+|B_y|)\le CE^2$. (Here $A_x,A_y$ are derivatives of the transported phase, not of the sum $A$.)
 - Smooth at scale $\ell=1/\theta$ instead of $1/\varepsilon$. The terms of (8) are $E^2/\ell=\theta E^2$, then $\theta^2E^2$ from $|A_yB_x|$, and at most $C\theta^2E^2$ from $|A_xB_y|\le(q+|f||A_y|)(q+|f||B_x|)$. So $\|\psi_{xy}\|_1\le C\theta E^2$.
 - Let $\omega=\alpha_Q$ on tiles. Then $\int\omega|\nabla F(\cdot-b)|\le C\theta E^2$: for $A_x,B_y$ use $\omega\le\theta$, for $A_y,B_x$ use $\int\sup g\le CE$ with the line bounds. So in (9) $\int\omega(|\nabla\psi|+|\nabla^2\psi|)\le C\theta E^2$, and
   $\int\omega^2|\psi-F|\le C\,\theta\,\ell\cdot\theta E^2=C\theta E^2$.
-- In the response of a tile, $|z_hz_v-\zeta_Q|\le C\theta$, which costs $\theta\int\omega^2\le C\theta E^2$. The phase errors cost $\int\omega^2|z_h-Z_h|\le C\theta\int\sup_yg\,dx\cdot CE\le C\theta E^2$, and the same for $z_v$.
-- Summing over all tiles, $A\le C\bigl|\int_{\Omega\setminus U}\psi\,e(x+y)\bigr|+C\theta E^2$. The integral over $\Omega$ is $O(1+\|\psi_{xy}\|_1)$, and the part on $U$ is at most $E$.
+- In the response of a tile, $|z_hz_v-\zeta_Q|\le C\theta$, which costs $\theta\int\omega^2\le C\theta\int g^2\le C\theta E^2$, as $\alpha_Q\le Cg$ on each tile. The phase errors cost $\int\omega^2|z_h-Z_h|\le C\theta\int\sup_yg\,dx\cdot CE\le C\theta E^2$, and the same for $z_v$.
+- Summing over all tiles, $A\le C\bigl|\int_{\Omega\setminus U}\psi\,e(x+y)\bigr|+C\theta E^2$. The integral over $\Omega$ is $O(1+\|\psi_{xy}\|_1)$, and the part on $U$ is at most $E$. The first bound is made cell by cell, and the thin border
+  adds only $\varepsilon\|\psi_{xy}\|_1+\varepsilon^2$, so it does not matter that $\ell$ may be larger than $k$.
 
 **Step 2: $M\le C(E+A)^2$.** This is [K, Lemma 6]. It needs no bound on $E$.
 
@@ -224,7 +227,7 @@ so $m=0$, a contradiction. Finally $E\le3k\varepsilon$ gives $k\,\theta\,\vareps
 
 **What this says about a counterexample to the conjecture.** If $k^2+1$ squares with one tilt fit with $\varepsilon=\delta k^{-1/3}$ and $\delta$ small, then
 $$c\,\delta^{-3/2}\,k^{-1/2}\;\le\;\theta\;\le\;C\,\delta\,k^{-1/3}.$$
-The clean band has $\theta\asymp k^{-1/3}$, at the top of this window.
+The window is empty unless $\delta\ge c\,k^{-1/15}$, which is the bound of [K] again. The clean band has $\theta\asymp k^{-1/3}$, the top of the window for $\delta\asymp1$.
 
 *Check.* On the clean bands with $k=43$ to $5587$, $A/(1+E+\theta E^2)$ is .098 to .064 and $M/(E+A)^2$ is .034 to .007, so both bounds hold there with moderate constants. This is a sanity check, not a test of the proof.
 
