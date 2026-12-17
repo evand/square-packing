@@ -110,7 +110,7 @@ The corollary covers $\mathcal C$ only. Bands that lean, taper or jog are outsid
 
 > **Conjecture.** A packing of $k^2+1$ squares that uses only two orientations, $0$ and $\theta$, has $f\ge c\,k^{-1/3}$.
 
-Progress: [`two-orientations-2026-12-16.md`](two-orientations-2026-12-16.md) proves this when the tilted squares form straight rows with a free end, which includes moderately leaning and tapered bands, and for two crossing bands, straight (edges parallel to the walls) or tapered.
+Progress: [`two-orientations-2026-12-16.md`](two-orientations-2026-12-16.md) proves this when the tilted squares form straight rows with a free end, which includes moderately leaning and tapered bands, and for two crossing bands, straight (edges parallel to the walls) or tapered. It also proves it for any arrangement if $\theta\le Bk^{-1/2}$.
 
 ## 3. Why the crossover is far out [heuristic]
 

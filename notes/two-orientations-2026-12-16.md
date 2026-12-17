@@ -1,10 +1,10 @@
 # Two orientations just above an integer (2026-12-16)
 
-Working note. Theorem 5 had one referee pass by a separate AI agent (2026-12-16; its repairs are included); §§5–6 had a second such pass, also included. No human review, nothing in Lean. Continues the conjecture in §2 of [`clean-band-2026-12-16.md`](clean-band-2026-12-16.md).
+Working note. Theorem 5 had one referee pass by a separate AI agent (2026-12-16; its repairs are included); §§5–6 had a second such pass, also included; §7 has had none. No human review, nothing in Lean. Continues the conjecture in §2 of [`clean-band-2026-12-16.md`](clean-band-2026-12-16.md).
 
 > **Conjecture.** If $k^2+1$ unit squares, each at angle $0$ or at one common angle $\theta\in(0,\pi/4]$, fit in $[0,k+\varepsilon]^2$, then $\varepsilon\ge c\,k^{-1/3}$.
 
-**Status.** Proved here for packings whose tilted squares form straight rows (or columns) with a free end (Theorem 5), for two crossing straight bands with edges parallel to the walls (Corollary 8), and for two crossing bands that taper, under conditions stated in §6 (Theorem 10). The two bands may have opposite tilts. Bands that lean as a whole are covered only singly. All of this relies on the cited parts of Karakuş, *One more square above a grid*
+**Status.** Proved here for packings whose tilted squares form straight rows (or columns) with a free end (Theorem 5), for two crossing straight bands with edges parallel to the walls (Corollary 8), and for two crossing bands that taper, under conditions stated in §6 (Theorem 10). The two bands may have opposite tilts. Bands that lean as a whole are covered only singly. With no assumption on the arrangement, the conjecture is proved for $\theta\le Bk^{-1/2}$ (Theorem 11, §7). All of this relies on the cited parts of Karakuş, *One more square above a grid*
 (`Hakkush-07/square-packing@8be3389`, cited as [K]; his notation). The general case is open and reduces to Lemma L.
 
 Notation: $E$ uncovered area, $Y$ uncovered area outside the $\varepsilon$-slits, $T$ the set of tilted squares, $z_h,z_v$ the phases of a square against the two families of
@@ -184,8 +184,53 @@ must be about $2/\theta$ times as long as the band is thick. Every column in it 
 
 *Check.* `taper.py` finds the cheapest end by dynamic programming. If the taper gives back a fraction $q$ of the drift, the cost per unit height is about $\frac12(1-q)$: .50 at $q=0$, .48 at $q=.04$, .25 at $q=.5$, 0 at $q=1$.
 
-## 7. What is left of the conjecture
+## 7. Shallow tilts, any arrangement
 
+Here the tilted squares may lie anywhere. They may also have different tilts.
+
+> **Theorem 11.** For every $K_1$ there are $c,\varepsilon_0>0$ such that the following holds for $0<\varepsilon<\varepsilon_0$. If a packing of more than $k^2$ unit squares in side $k+\varepsilon$ has all tilts at most $\theta$, where $0<\theta\le K_1\varepsilon$, then
+> $$E\;\ge\;\frac{c}{\theta\sqrt\varepsilon},\qquad\text{and so}\qquad \varepsilon\;\ge\;c'\,(k\theta)^{-2/3}.$$
+
+**Corollary 12.** Let $k^2+1$ squares, each at angle $0$ or at one angle $\theta$, fit in side $k+\varepsilon$. If $\varepsilon<\varepsilon_0$ then $\varepsilon\ge c\,(k\theta)^{-2/3}$. If $\theta\le Bk^{-1/2}$ then $\varepsilon\ge c(B)\,k^{-1/3}$ always.
+
+*Proof of the corollary.* By §1 $\theta\le2K\varepsilon$, so Theorem 11 applies. (The first bound is for $\varepsilon<\varepsilon_0$. For $\varepsilon\ge\varepsilon_0$ the second one is trivial.) $\blacksquare$
+
+At $\theta\asymp\varepsilon$ the theorem gives back $E\gtrsim\varepsilon^{-3/2}$ of [K]. The gain for smaller $\theta$ comes from using $\theta$ in place of [K]'s cutoffs $\lambda=K\varepsilon$ and $\tau=\sqrt\varepsilon$.
+
+*Proof.* Write $A=\sum_Q\alpha_Q^2$. Let $M$ count the tilted squares with both phases more than $.10$ from 0. Choose [K]'s $K$ larger than $K_1$. Then $b_Q=1$ for every square, and $C_\tau=C_\sigma=1$ since $g\le\theta$. So no cutoff is needed anywhere, and
+the terms with $Y/\lambda$ and $Y/\tau$ are absent. Constants $C$ depend on $K_1$ only.
+
+**Step 1: $A\le C\,(1+E+\theta E^2)$.** This is [K, §§3–6] with the following sizes.
+- $q=\sec g-1\le C\theta g$ and $|\nabla q|\le C\theta|\nabla g|$, so $\|q\|_1\le CE^2$ and $\|\nabla q\|_1\le C\theta E$. Thus [K]'s $D$ becomes $\theta E$. [K, Lemma 4] reads $\le CE$, and [K, (7)] reads $\sup_x\!\int|A_y|\,dy+\sup_y\!\int|B_x|\,dx\le C\theta E$,
+  $\int|A_yB_x|\le C\theta^2E^2$, $\int(|A_x|+|B_y|)\le CE^2$. (Here $A_x,A_y$ are derivatives of the transported phase, not of the sum $A$.)
+- Smooth at scale $\ell=1/\theta$ instead of $1/\varepsilon$. The terms of (8) are $E^2/\ell=\theta E^2$, then $\theta^2E^2$ from $|A_yB_x|$, and at most $C\theta^2E^2$ from $|A_xB_y|\le(q+|f||A_y|)(q+|f||B_x|)$. So $\|\psi_{xy}\|_1\le C\theta E^2$.
+- Let $\omega=\alpha_Q$ on tiles. Then $\int\omega|\nabla F(\cdot-b)|\le C\theta E^2$: for $A_x,B_y$ use $\omega\le\theta$, for $A_y,B_x$ use $\int\sup g\le CE$ with the line bounds. So in (9) $\int\omega(|\nabla\psi|+|\nabla^2\psi|)\le C\theta E^2$, and
+  $\int\omega^2|\psi-F|\le C\,\theta\,\ell\cdot\theta E^2=C\theta E^2$.
+- In the response of a tile, $|z_hz_v-\zeta_Q|\le C\theta$, which costs $\theta\int\omega^2\le C\theta E^2$. The phase errors cost $\int\omega^2|z_h-Z_h|\le C\theta\int\sup_yg\,dx\cdot CE\le C\theta E^2$, and the same for $z_v$.
+- Summing over all tiles, $A\le C\bigl|\int_{\Omega\setminus U}\psi\,e(x+y)\bigr|+C\theta E^2$. The integral over $\Omega$ is $O(1+\|\psi_{xy}\|_1)$, and the part on $U$ is at most $E$.
+
+**Step 2: $M\le C(E+A)^2$.** This is [K, Lemma 6]. It needs no bound on $E$.
+
+**Step 3: $A\le C\,(E+\theta^2M)$.** As in [K, §8]: $\int_\Omega(h-2\bar p)\le0$, and the uncovered set contributes $O(E)$. Upright squares contribute 0. A tilted square contributes at least $\alpha_Q^2/20$ if one of its phases is within $.10$ of 0, and at least
+$-C\alpha_Q^2\ge-C\theta^2$ otherwise.
+
+**Conclusion.** Suppose $E\le c_0\,\theta^{-1}\varepsilon^{-1/2}$. Then
+$$\theta^2E\le c_0\,\theta\,\varepsilon^{-1/2}\le c_0K_1\sqrt\varepsilon,\qquad \theta^3E^2\le c_0^2\,\theta/\varepsilon\le c_0^2K_1 .$$
+By Step 1, $\theta^2A\le C(\theta^2+\theta^2E+\theta^3E^2)$, which is as small as we like for small $c_0$ and $\varepsilon$. Steps 2 and 3 give
+$$A\le C\bigl(E+\theta^2E\cdot E+\theta^2A\cdot A\bigr),$$
+and the last term is absorbed on the left. So $A\le CE$ and $M\le CE^2$. As in (1),
+$$m+Y\;\le\;C\,\varepsilon\,\theta^2M\;\le\;C\,\varepsilon\,\theta^2E^2\;\le\;C\,c_0^2\;<\;1 ,$$
+so $m=0$, a contradiction. Finally $E\le3k\varepsilon$ gives $k\,\theta\,\varepsilon^{3/2}\ge c$. $\blacksquare$
+
+**What this says about a counterexample to the conjecture.** If $k^2+1$ squares with one tilt fit with $\varepsilon=\delta k^{-1/3}$ and $\delta$ small, then
+$$c\,\delta^{-3/2}\,k^{-1/2}\;\le\;\theta\;\le\;C\,\delta\,k^{-1/3}.$$
+The clean band has $\theta\asymp k^{-1/3}$, at the top of this window.
+
+*Check.* On the clean bands with $k=43$ to $5587$, $A/(1+E+\theta E^2)$ is .098 to .064 and $M/(E+A)^2$ is .034 to .007, so both bounds hold there with moderate constants. This is a sanity check, not a test of the proof.
+
+## 8. What is left of the conjecture
+
+For one tilt, the window above. Within it, these arrangements are not covered:
 1. Bands that are not nested tapers, or that lean as a whole and cross: above all slanted bands that climb about $\theta/2$ per unit length. Both their ends and their edges can stay in step with the grid.
 2. Many bands: the constants get worse with the number of bands.
 3. Tilted squares that do not form straight rows or columns, or rows broken into many short pieces.
