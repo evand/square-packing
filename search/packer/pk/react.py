@@ -18,6 +18,7 @@ CURSOR = os.path.join(tasks.DIR, 'react.json')
 HOLD = os.path.join(tasks.DIR, 'react.hold')
 SUCCEEDS = {'level': 'converge'}   # 11-15: a rule that replaces another starts at its cursor (no rows missed at the swap)
 HOLD_TAG = '"react:hold"'  # a row tagged react:hold never gets follow-ups (one experiment held, the rest live; 11-02)
+FILL_TAG = '"pool:fill"'   # a row stored by a `fill` unit gets follow-ups only as a store best (12-17; near rows did not pay)
 PK_DIR = os.path.dirname(tasks.HERE)
 MAX_ROWS = 5000          # rows per rule per pass; the rest wait for the next pass
 RULES = {}
@@ -48,6 +49,17 @@ def _nearmiss(st, ids):
     return NM.enqueue(st, NM.scan(st.db, pub.get, ids=ids), note='react')
 
 
+def wanted(db, pid, tags):
+    """does this new row get follow-ups: not held, and a row of run-to-dry work (tag pool:fill) only while it is the best"""
+    if HOLD_TAG in tags:
+        return False
+    if FILL_TAG not in tags:
+        return True
+    n, s = db.execute('SELECT n, s FROM packing WHERE id=?', (pid,)).fetchone()
+    b = db.execute("SELECT min(s) FROM packing WHERE n=? AND status!='infeasible' AND pen<=1e-9", (n,)).fetchone()[0]
+    return b is not None and s <= b + 1e-9
+
+
 def run_pass():
     """-> rows handed to rules"""
     from . import stages  # noqa: F401  (loads plugins: their rules)
@@ -58,7 +70,7 @@ def run_pass():
     for name, f in RULES.items():
         c = cur.get(name, cur.get(SUCCEEDS.get(name), end))   # a new rule starts at the end, or where the rule it replaces stood
         R = st.db.execute('SELECT id, tags FROM packing WHERE id>? ORDER BY id LIMIT ?', (c, MAX_ROWS)).fetchall()
-        ids = [i for i, t in R if HOLD_TAG not in t]          # rows of a held experiment (`pk.py try --hold`) skipped
+        ids = [i for i, t in R if wanted(st.db, i, t)]        # held experiments and near rows of `fill` work skipped
         if ids and not held:
             with unitlog.decision(f'react.{name}', src='react', trig=f'rule:{name}:{ids[0]}-{ids[-1]}', par=ids[:200],
                                   info=dict(rows=len(ids))) as d:          # 11-14: one decision row per rule firing

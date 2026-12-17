@@ -514,6 +514,9 @@ class Store:
                 row = self.db.execute('SELECT id, status, tags FROM packing WHERE id=?', (rid,)).fetchone() if rid else None
         created = row is None
         if created:
+            from .tasks import unit_prio
+            if unit_prio() == 'fill':                    # 12-17: react follows these up only as store bests (pk/react.py)
+                tags = (*tags, 'pool:fill')
             pen = pre['pen'] if 'pen' in pre else (p.max_pen() if check else None)
             st = 'infeasible' if (pen is not None and pen > tol) else status
             grid = pre['grid'] if 'grid' in pre else p.grid_lines()

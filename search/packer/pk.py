@@ -135,14 +135,6 @@ def main():
     p.add_argument('--online', action='store_true', help='show the online credit table')
     p = sp.add_parser('yield', help='lineage yield: which generators / sources feed records and near-records (pk/yieldrep.py)')
     p.add_argument('--cap', type=int, default=50); p.add_argument('--json'); p.add_argument('--top', type=int, default=25)
-    p = sp.add_parser('converge', help='cheap re-quench of near-record, non-45-degree packings not yet converged (pk/converge.py)')
-    p.add_argument('--ns', default='2-1000'); p.add_argument('--tol', type=float, help='default converge.TOL')
-    p.add_argument('--cap', type=int, default=50)
-    p.add_argument('--serial', action='store_true', help='in this process (a pool unit), not as pool units')
-    p.add_argument('--dry-run', action='store_true')
-    p.add_argument('--since', help='only packings added at or after this ISO time')
-    p.add_argument('--ids', nargs='*', type=int, help='only these packings')
-    p.add_argument('--mark', nargs='*', type=int, help='only tag these packing ids as already converged (backfill), run nothing')
     p = sp.add_parser('prune', help='store thinning per pk/policy.py (report only for now)')
     p.add_argument('--dry-run', action='store_true', required=True); p.add_argument('--policy')
     p = sp.add_parser('archive-dedupe', help='remove explorer archive files the store regenerates byte for byte (pk/archive.py)')
@@ -337,16 +329,6 @@ def main():
         print(yieldrep.fmt(R, a.top))
         if a.json:
             json.dump(R, open(a.json, 'w'), indent=1)
-        return
-    if a.cmd == 'converge':
-        from pk import converge
-        if a.mark is not None:
-            for i in a.mark:
-                st.tag(i, converge.TAG)
-            print(f'tagged {len(a.mark)} packings {converge.TAG}')
-            return
-        lo, hi = (int(x) for x in a.ns.split('-'))
-        converge.run(st, lo, hi, converge.TOL if a.tol is None else a.tol, a.cap, not a.serial, a.dry_run, since=a.since, ids=a.ids)
         return
     if a.cmd == 'prune':
         from pk import policy, prune

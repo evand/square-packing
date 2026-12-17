@@ -6,7 +6,7 @@ aim for 10-60 s, a few minutes at most.  A campaign is a stream of units with a 
 repeated until its CPU budget is spent (`repeat`; the command picks its own work when it starts).  Nothing is preempted:
 a new high-priority campaign takes each slot as a unit ends.
 
-  python3 pk/tasks.py add CAMPAIGN [--prio now|high|normal|low] [--cwd DIR] -- CMD ARGS...    one unit
+  python3 pk/tasks.py add CAMPAIGN [--prio now|high|normal|low|fill] [--cwd DIR] -- CMD ARGS...    one unit
   python3 pk/tasks.py add CAMPAIGN [--prio ...] --file LINES                              one unit per line ('-': stdin)
   python3 pk/tasks.py repeat CAMPAIGN --budget CPU_H [--prio low] -- CMD ARGS...
   python3 pk/tasks.py repeat CAMPAIGN --every SECONDS [--prio ...] -- CMD   one at a time, no budget, keeps the pool up
@@ -30,6 +30,10 @@ over the limit and the outside load, up to `limit` running `now` units of their 
 runs over the limit until other units end, and every other unit still waits for running units (`now` ones included) +
 outside load < limit.  A `now` repeat campaign without pending units takes at most one such extra slot (more only
 within the limit).  `limit 0` holds `now` units too (a drained pool stays drained for timing runs).
+Priorities are named for why the work exists (12-17): `now` someone is waiting; `high` supports a live conversation;
+`normal` a planned experiment; `low` a reaction to something new; `fill` run-to-dry work, only when nothing else wants
+the slot.  Within a level the order is automatic.  Rows first stored by a `fill` unit carry the tag pool:fill, and get
+react follow-ups only when they are a store best (pk/react.py).
 Campaign caps (11-17): `--run N` = at most N running units of that campaign (default unlimited; the slots it leaves go
 to the next campaign); `--pending M` = at most M pending units: an `add` beyond it drops the oldest pending units (a
 line in runs/tasks/<campaign>/log says how many), so a producer that queues faster than its cap lets run keeps only
@@ -74,7 +78,7 @@ except ImportError:
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIR = os.path.abspath(os.environ.get('PK_TASKS', os.path.join(HERE, '..', 'runs', 'tasks')))
 LIMIT = 16               # slots (~/math/CLAUDE.md: about 16 busy processes)
-PRIO = {'now': -1, 'high': 0, 'normal': 1, 'low': 2}     # now: started over the limit (docstring)
+PRIO = {'now': -1, 'high': 0, 'normal': 1, 'low': 2, 'fill': 3}     # now: started over the limit (docstring)
 EX_IDLE = 75             # EX_TEMPFAIL: "nothing to do right now"
 BACKOFF = 15.0           # s a campaign waits after an idle exit
 IDLE_END = 600.0         # s of only idle exits that end a repeat campaign
@@ -245,6 +249,21 @@ def _finish(db, uid, name, rc, cpu, wall):
             db.execute("DELETE FROM unit WHERE campaign=? AND state='pending'", (name,))
     db.execute('COMMIT')
     _unitlog(uid, name, rc, cpu, wall, row)
+
+
+def unit_prio():
+    """the priority name of the pool campaign this process is a unit of, or None (not a unit, or unknown); looked up once"""
+    if not hasattr(unit_prio, 'v'):
+        unit_prio.v = None
+        ref = os.environ.get('PK_POOL_UNIT')
+        if ref:
+            try:
+                db = sqlite3.connect(f'file:{os.path.join(DIR, "tasks.sqlite")}?mode=ro', uri=True, timeout=10)
+                r = db.execute('SELECT prio FROM campaign WHERE name=?', (ref.rsplit(':', 2)[0],)).fetchone(); db.close()
+                unit_prio.v = {v: k for k, v in PRIO.items()}.get(r[0]) if r else None
+            except sqlite3.Error:
+                pass
+    return unit_prio.v
 
 
 def pool_ref(name, uid, t0):
