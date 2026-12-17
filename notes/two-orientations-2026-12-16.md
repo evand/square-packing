@@ -186,14 +186,14 @@ must be about $2/\theta$ times as long as the band is thick. Every column in it 
 
 ## 7. Shallow tilts, any arrangement
 
-Here the tilted squares may lie anywhere. They may also have different tilts.
+Here the tilted squares may lie anywhere. They may also have different tilts. The tilt of a square is its signed angle $\theta_Q\in[-\pi/4,\pi/4)$ from upright, and "at most $\theta$" means $|\theta_Q|\le\theta$: both signs may occur in one packing.
 
 > **Theorem 11.** For every $K_1$ there are $c,\varepsilon_0>0$ such that the following holds for $0<\varepsilon<\varepsilon_0$. If a packing of more than $k^2$ unit squares in side $k+\varepsilon$ has all tilts at most $\theta$, where $0<\theta\le K_1\varepsilon$, then
 > $$E\;\ge\;\frac{c}{\theta\sqrt\varepsilon},\qquad\text{and so}\qquad \varepsilon\;\ge\;c'\,(k\theta)^{-2/3}.$$
 
-**Corollary 12.** Let $k^2+1$ squares, each at angle $0$ or at one angle $\theta$, fit in side $k+\varepsilon$. If $\varepsilon<\varepsilon_0$ then $\varepsilon\ge c\,(k\theta)^{-2/3}$. If $\theta\le Bk^{-1/2}$ then $\varepsilon\ge c(B)\,k^{-1/3}$ always.
+**Corollary 12.** Let $k^2+1$ squares, each at angle $0$, $\theta$ or $-\theta$, fit in side $k+\varepsilon$. If $\varepsilon<\varepsilon_0$ then $\varepsilon\ge c\,(k\theta)^{-2/3}$. If $\theta\le Bk^{-1/2}$ then $\varepsilon\ge c(B)\,k^{-1/3}$ always.
 
-*Proof of the corollary.* By §1 $\theta\le2K\varepsilon$, so Theorem 11 applies. (The first bound is for $\varepsilon<\varepsilon_0$. For $\varepsilon\ge\varepsilon_0$ the second one is trivial.) $\blacksquare$
+*Proof of the corollary.* By §1, which uses only $|\theta_Q|$, $\theta\le2K\varepsilon$. So Theorem 11 applies. (The first bound is for $\varepsilon<\varepsilon_0$. For $\varepsilon\ge\varepsilon_0$ the second one is trivial.) $\blacksquare$
 
 At $\theta\asymp\varepsilon$ the theorem gives back $E\gtrsim\varepsilon^{-3/2}$ of [K]. The gain for smaller $\theta$ comes from using $\theta$ in place of [K]'s cutoffs $\lambda=K\varepsilon$ and $\tau=\sqrt\varepsilon$.
 
