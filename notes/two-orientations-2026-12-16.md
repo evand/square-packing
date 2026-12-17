@@ -1,6 +1,6 @@
 # Two orientations just above an integer (2026-12-16)
 
-Working note, not reviewed, nothing in Lean. Continues the conjecture in §2 of [`clean-band-2026-12-16.md`](clean-band-2026-12-16.md).
+Working note. Theorem 5 had one referee pass by a separate AI agent (2026-12-16; its repairs are included); no human review, nothing in Lean. Continues the conjecture in §2 of [`clean-band-2026-12-16.md`](clean-band-2026-12-16.md).
 
 > **Conjecture.** If $k^2+1$ unit squares, each at angle $0$ or at one common angle $\theta\in(0,\pi/4]$, fit in $[0,k+\varepsilon]^2$, then $\varepsilon\ge c\,k^{-1/3}$.
 
@@ -50,21 +50,23 @@ So such a region is at most about $E$ wide. Where they form straight columns tha
 
 ## 4. Theorem for straight rows with a free end
 
-**Class $\mathcal R$.** Every tilted square sits flush in a *row*: an $L\times1$ rectangle at angle $\theta$, holding only tilted squares placed end to end, possibly with gaps. Rows are disjoint from each
+**Class $\mathcal R$.** Every tilted square sits flush in a *row*: an $L\times1$ rectangle at angle $\theta$, holding only tilted squares placed end to end, possibly with gaps between them; a row begins and ends with a square. Rows are disjoint from each
 other and from the upright squares. Each row has a *free end*: for at least half of the points of its left side (by length), the horizontal segment from that point to the left wall meets no other tilted square; or the
-same on the right. Some or all of the rows may instead be *columns* (angle $\theta$ to the vertical) with a free top or bottom. The upright squares are arbitrary.
+same on the right. Some or all of the rows may instead be *columns* ($1\times L$ rectangles in the same rotated frame) with a free top or bottom. The upright squares are arbitrary.
 
-This includes a straight band; bands that lean or taper, as long as each row sticks out at most $\frac13\cot\theta$ beyond the next one; a band with one sideways jog per row; and two such bands side by side.
-(Why a condition on the lean: a row above that sticks out by $d$ on the left dips $d\tan\theta$ in front of this row's left end.) It excludes a row with other tilted squares level with both its ends.
+This includes a straight band; bands that lean or taper, as long as each row sticks out at most $\frac13\cot\theta$ beyond the next one; a band with one jog per row (each row is cut into two, shifted against each other, and each half uses its outer end); and two such bands side by side.
+(Why a condition on the lean: a row above that sticks out by $d$ on the left dips $d\sin\theta$ in front of this row's left end.) It excludes a row with other tilted squares level with both its ends.
 
-> **Theorem 5.** If a packing in $\mathcal R$ has $k^2+1$ squares in side $k+\varepsilon$, then $E\ge c\,\theta^{-2}\ge c'\varepsilon^{-2}$, and so $\varepsilon\ge c''k^{-1/3}$.
+> **Theorem 5.** If a packing in $\mathcal R$ has $k^2+1$ squares in side $k+\varepsilon$, then, for $\varepsilon$ below an absolute constant, $E\ge c\,\theta^{-2}\ge c'\varepsilon^{-2}$. So always $\varepsilon\ge c''k^{-1/3}$.
 
 *Proof.* By §1, $\theta\le2K\varepsilon$. Suppose $E\le c_0\theta^{-2}$, with $c_0$ a small absolute constant.
 
 **(a) Rows are short: $L\le C(E+1/\theta)$.** Apply the argument of Lemma S along the row instead of along a horizontal line. On the segment at fixed $s\in[0,1]$, $z_v=e(y-s)$ turns at rate $\tan\theta$ in $x$ and has no
 jumps. The bound $\int|z_v-Z_v|\,dx\le CE$ holds on such a segment too: extend it to a graph $y=h(x)$, $|h'|\le\tan\theta$, and in the proof of [K, Lemma 4] integrate $\partial_yG-\partial_x(fG)$ over the region
 below the graph instead of below a horizontal line. The flux through the graph is $\int G\,(1+fh')\,dx\ge\frac12\int G\,dx$, and the interior and jump terms are as before. (No cutoff is needed: $g\le C\theta\ll\sqrt\varepsilon$, so
-[K]'s $C_\tau$ is 1 and the $Y/\tau$ term is absent.) The same change in [K, (7)] gives $\int|B_x|\,dx\le C\theta E$ along the graph. There $dB=(B_x(1+fh')-qh')\,dx$, and $qh'=O(\theta^3)$ does not affect the turning rate. Averaging over $s$, the gaps in the row add at most $E$. Hence $\theta^2L\le C(c_0+\theta)$, as small as we like.
+[K]'s $C_\tau$ is 1 and the $Y/\tau$ term is absent.) The same change in [K, (7)] gives $\int|B_x|\,dx\le C\theta E$ along the graph. There $dB=(B_x(1+fh')-qh')\,dx$, and the term $qh'=O(\theta^3)$
+adds an error of at most $C\theta^{-1}\theta^3L=C\theta^2L$ after the integration by parts, which is absorbed on the left. Gaps: continue $\phi=y-s-B$ through them, so that the integration by parts runs over the whole row at once. A gap
+has the same length for every $s$, so the gaps have total length at most $E$, and leaving them out of $\int e(\phi)$ costs at most $E$. Columns are the same with $z_h$. Hence $\theta^2L\le C(c_0+\theta)$, as small as we like.
 
 **(b) An exact identity along a path.** Let $Q$ be counted by $M$, in a row with free left end. For $s\in[0,1]$ follow the segment at fixed $s$ left to the end of the row, then go horizontally to the wall. In the row the path
 meets only tilted squares, from side to side, and gaps. Beyond it there are only upright squares, also crossed from side to side, and uncovered area. Let $\Phi$ be $x$ minus the number of squares crossed, starting from 0 at the
@@ -77,10 +79,12 @@ $1\times d$ rectangle, and slits cover at most a fraction $3\varepsilon$ of each
 least $\max(.08,\ (1-2\varepsilon)D-.05)$. Let the *tube* of $Q$ be the union of the paths over the $s$ whose path is free, at least half of all $s$. It contains waste outside all slits of area at least
 $\frac12(.08)-O(\varepsilon)\ge.03$.
 
-**(d) Each point of waste is charged at most $4(L_{\max}+1)$ times.** Take left-going tubes. A point inside a row lies only in tubes of that row's squares. A point beyond a free end lies in the tubes of one row only: going
-right from it, the first row met is the only one it can reach without crossing a tilted square. Left, right, up and down give the factor 4. (Columns use $z_v$ and vertical paths; squares counted by $M$ are far in both phases, so either direction works.)
+**(d) Each point of waste is charged at most $5(L_{\max}+1)$ times.** A point in a gap of a row or column lies in the tubes of that row's own squares, at most $L_{\max}+1$ of them. Any other tube through the point contains it on its
+horizontal or vertical leg. For each of the four directions, only one row or column can have a free leg through the point. Suppose two rows had left-going legs through it, at the same height. The leg of the farther row would cross the
+left side of the nearer one, and so enter its first square, which is not allowed. (Legs may pass through gaps of other rows, so a point in a gap can also be charged from outside its own row.) The total is at most $5(L_{\max}+1)$.
+For columns, (b) and (c) use vertical paths and the $y$-phase; squares counted by $M$ are far in both phases, so either direction works.
 
-Hence $.03\,M\le4(L_{\max}+1)Y$. By (1) and (a),
+Hence $.03\,M\le5(L_{\max}+1)Y$. By (1) and (a),
 $$m+Y\;\le\;C\varepsilon\,\theta^2M\;\le\;C\varepsilon\,\theta^2(L_{\max}+1)\,Y\;\le\;C\varepsilon\,Y\;\le\;\tfrac12Y,$$
 so $m\le0$, a contradiction. Thus $E>c_0\theta^{-2}\ge c\,\varepsilon^{-2}$, and $E\le3k\varepsilon$ gives $\varepsilon\ge c''k^{-1/3}$. $\blacksquare$
 
@@ -88,9 +92,10 @@ so $m\le0$, a contradiction. Thus $E>c_0\theta^{-2}\ge c\,\varepsilon^{-2}$, and
 
 **Corollary.** For all large $k$, no packing in $\mathcal R$ attains $s(k^2+1)$, since the true order is $k^{-2/5}$, or already $O(k^{-4/11})$ by Erdős–Graham.
 
-*Points for a reviewer.* (i) The graph version of [K, Lemma 4] and (7) in (a). (ii) Step (d) with rows and columns in the same packing. (iii) Constants were not optimised.
+*Remarks.* The final inequality has a factor $\varepsilon$ to spare, so the constants do not matter. The step that most needs a second look is the graph version of [K, Lemma 4] and (7) in (a): the referee confirmed it term by term, but did
+not rewrite the jump terms in full.
 *Numerical checks.* Random tubes with gaps placed to hide in slits, keeping only the worst half of the heights: least waste .0388 for $\varepsilon$ up to .02 and .0486 for $\varepsilon\le.003$, against $.03$ (`two-orientations-2026-12-16/tube.py -3 -1.7` and `-5 -2.5`; 27,777 tubes). Clean bands at $k=43$ to $5587$: $M/(LY)$ is 12.7 to 21.3, against a bound of
-about 133 (`bands.py`). These test (b)–(d), not (a).
+about 167 (`bands.py`). These test (b)–(d) on the packings tried, not (a).
 
 ## 5. What is left of the conjecture
 

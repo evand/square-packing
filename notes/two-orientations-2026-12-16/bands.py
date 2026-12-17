@@ -26,4 +26,4 @@ for k,tau,i in ((43,3,0),(131,4,0),(295,5,0),(1483,8,0),(5587,12,0)):
     x2,y2=w-x,S-y; col2=np.floor(x2-f); H1=np.floor(y1+(col2+f-si)/tau+1e-9); inC|=(col2>=0)&(y2<H1)
     U=~(inT|inC); sl=((x+X)%1<eps)|(y%1<eps)
     area=w*S; E=U.mean()*area; Y=(U&~sl).mean()*area
-    exact=w*S-(c); print(f'k {k} g {g} theta {math.atan(1/tau):.3f} eps {f:.3f} L {g+1} M {M} E(strip) {E:.1f} (exact {exact:.1f}) Y {Y:.1f}  M/(L Y) {M/((g+1)*Y):.3f}  (bound 133)')
+    exact=w*S-(c); print(f'k {k} g {g} theta {math.atan(1/tau):.3f} eps {f:.3f} L {g+1} M {M} E(strip) {E:.1f} (exact {exact:.1f}) Y {Y:.1f}  M/(L Y) {M/((g+1)*Y):.3f}  (bound 167)')
