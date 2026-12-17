@@ -1,10 +1,10 @@
 # Two orientations just above an integer (2026-12-16)
 
-Working note. Theorem 5 had one referee pass by a separate AI agent (2026-12-16; its repairs are included); no human review, nothing in Lean. Continues the conjecture in §2 of [`clean-band-2026-12-16.md`](clean-band-2026-12-16.md).
+Working note. Theorem 5 had one referee pass by a separate AI agent (2026-12-16; its repairs are included); §5 has had no review. No human review, nothing in Lean. Continues the conjecture in §2 of [`clean-band-2026-12-16.md`](clean-band-2026-12-16.md).
 
 > **Conjecture.** If $k^2+1$ unit squares, each at angle $0$ or at one common angle $\theta\in(0,\pi/4]$, fit in $[0,k+\varepsilon]^2$, then $\varepsilon\ge c\,k^{-1/3}$.
 
-**Status.** Proved here for packings whose tilted squares form straight rows (or columns) with a free end (Theorem 5), given the cited parts of Karakuş, *One more square above a grid*
+**Status.** Proved here for packings whose tilted squares form straight rows (or columns) with a free end (Theorem 5), and for a bounded number of crossing straight bands (Theorem 7), given the cited parts of Karakuş, *One more square above a grid*
 (`Hakkush-07/square-packing@8be3389`, cited as [K]; his notation). The general case is open and reduces to Lemma L.
 
 Notation: $E$ uncovered area, $Y$ uncovered area outside the $\varepsilon$-slits, $T$ the set of tilted squares, $z_h,z_v$ the phases of a square against the two families of
@@ -97,9 +97,46 @@ not rewrite the jump terms in full.
 *Numerical checks.* Random tubes with gaps placed to hide in slits, keeping only the worst half of the heights: least waste .0388 for $\varepsilon$ up to .02 and .0486 for $\varepsilon\le.003$, against $.03$ (`two-orientations-2026-12-16/tube.py -3 -1.7` and `-5 -2.5`; 27,777 tubes). Clean bands at $k=43$ to $5587$: $M/(LY)$ is 12.7 to 21.3, against a bound of
 about 167 (`bands.py`). These test (b)–(d) on the packings tried, not (a).
 
-## 5. What is left of the conjecture
+## 5. Crossing bands
 
-Rows blocked at both ends by other tilted squares (and columns likewise), and tilted squares that do not form straight rows or columns. Steps (a)–(d) still bound the squares in free rows; what is missing is a bound for the rest.
+Rows and columns are as in §4, but now some may be *blocked* (no free end). Where a band of rows crosses a band of columns, the block they share can be filled with rows whose ends lie flush against the
+columns. This costs no waste, and the squares in it can have both phases far from 0 with no waste nearby. So the argument of §4 does fail there. What saves the bound is that the bands must end somewhere.
 
-1. Two crossing bands: the blocked rows lie level with the column band, whose height is at most $C(E+1/\theta)$ by (a). Is that few enough squares, or can the crossing pay for itself?
-2. Rows broken into many short pieces.
+Call a column *exposed* if from at least half of the points of its left side the horizontal segment to the left wall meets no tilted square, or the same on the right. An exposed row is defined the same way with its long
+sides and the top or bottom wall. The end column of a band of columns is exposed.
+
+**Lemma 6.** Let $\theta\le2K\varepsilon$ and $\varepsilon$ be small. An exposed row or column of length $\ell$ with $\ell\sin\theta\ge2$ forces $Y\ge.03\,\ell$.
+
+*Proof.* Take a column exposed on the left. At height $y$ let $x(y)$ be the position of its left side. If the segment to the wall is free, it crosses only upright squares and gaps, so the gaps have total length $D\ge0$ with
+$D\equiv x(y)$ mod 1. As in (c), at most $\varepsilon(D+1)$ of this lies in vertical slits. So if $x(y)$ mod 1 is in $[.1,1)$, at least $.09$ lies outside them. Now $x(y)$ moves at constant rate $\tan\theta$ and sweeps at least
+two full periods, so its phase is in $[0,.1)$ for at most $.15\,\ell$ of the heights. Horizontal slits take at most $3\varepsilon\ell$ more. This leaves at least $(.5-.15-.01)\,\ell$ heights with waste $.09$ each. $\blacksquare$
+
+> **Theorem 7.** For every $A$ there is $c(A)>0$ with the following property. Suppose the tilted squares of a packing of $k^2+1$ squares in side $k+\varepsilon$ form rows and columns, and there is an exposed row or column of length $\ell$
+> such that at most $A\,\ell\,L_{\max}$ squares lie in blocked rows and columns. Then $\varepsilon\ge c(A)\,k^{-1/3}$.
+
+*Proof.* Suppose $E\le c_0\varepsilon^{-2}$. Then $E\le4K^2c_0\theta^{-2}$, so (a)–(d) apply: (a) to all rows and columns, (b)–(d) to the free ones. With (1),
+$$m+Y\;\le\;C\varepsilon Y+X_B,\qquad X_B=C\varepsilon\theta^2A\,\ell\,L_{\max},\qquad L_{\max}\le C(c_0\varepsilon^{-2}+\theta^{-1}).$$
+- *Long end, $\ell\sin\theta\ge2$.* By Lemma 6 $\ell\le34\,Y$, and $\theta^2L_{\max}\le C$, so $X_B\le CA\,\varepsilon\,Y\le\frac14Y$ for small $\varepsilon$.
+- *Short end, $\ell\le3/\theta$.* Then $X_B\le CA\,\varepsilon\theta\,(c_0\varepsilon^{-2}+\theta^{-1})\le CA\,(c_0+\varepsilon)\le\frac14$, using $\theta\le2K\varepsilon$ and $c_0$ small depending on $A$.
+
+Either way $m\le\frac14$, so $m=0$. Hence $E>c_0\varepsilon^{-2}$, and $E\le3k\varepsilon$ gives the claim. $\blacksquare$
+
+**Corollary 8.** Two crossing straight bands at the same tilt need $\varepsilon\ge c\,k^{-1/3}$.
+
+*Proof.* Let the column band have columns of length $\ell$. Its end column is exposed. A blocked row has both ends level with the column band, up to $O(1)$, so there are at most $C\ell$ of them. A blocked column likewise has both ends
+below or above the row band, which happens only inside the shared block, of area $O(\ell L_{\max})$. So Theorem 7 applies. $\blacksquare$
+
+**Remark (several parallel bands).** Rows of a middle band are blocked by the bands beside it, but they can be handled as in §4: follow the path on through the rows it meets, entering and leaving each by its ends. If a path crosses
+at most $n$ rows, the tilt changes $\Phi$ by at most $n(1-\cos\theta)(L_{\max}+1)$, small if $c_0\ll1/n$. A path is determined by any of its points, so each point is charged at most $4n(L_{\max}+1)$ times. With Theorem 7 this
+should give the bound for $p$ vertical and $q$ horizontal straight bands, with a constant depending on $p$ and $q$. [Sketch, not written out.]
+
+**Does a crossing help the constant?** [Heuristic.] Count waste to leading order: $\theta/2$ per unit of band border, $g/2$ per band end, nothing in the shared block. One band and two crossing bands then need the same $\varepsilon$ to
+leading order, $3/(2k)^{1/3}$. The crossing saves border of cost about $g\theta$, but one band alone saves $g\varepsilon$ of slit area, and $\varepsilon\approx1.5\,\theta$. So in this model the crossing is worse, by about $\theta^2/4\approx.63\,k^{-2/3}$.
+
+*Check.* `ends.py` minimises the waste in Lemma 6 over starting phases, with the worst half of the heights blocked: at least $.080$ per unit length, against $.03$.
+
+## 6. What is left of the conjecture
+
+1. Many bands: the constants above get worse with the number of bands.
+2. Blocked regions not tied to a long exposed end, for example a column band that tapers to a point or ends in a staircase of short columns.
+3. Tilted squares that do not form straight rows or columns, or rows broken into many short pieces.
