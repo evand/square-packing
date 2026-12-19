@@ -8,6 +8,9 @@ P~(n) into a P(n) (a relax) is the caller's job: offer never relaxes.
     p = load('best:204')                       # or a store id, 'id:123', a packing file, an .npy of (x, y, deg) rows
     o = offer(q, source='run:myrun', parent=p.meta['id'], move='my chain')   # q: Packing
     o.written, o.why, o.id, o.gap_best   # why: 'infeasible' | 'count' | 'not better' | 'same as parent' (None: written)
+    print(o); o.win                      # the report line, and whether it counts: o.kind is 'win' (below the previous
+                                         # best by more than thresholds.WIN_SIDE) | 'polish' (the best row now, by a
+                                         # smaller step: stored, never reported or counted as a new best) | 'near' | 'none'
 
 Admission (`admit`), "below" = events.below (relative tolerance events.WIN_RTOL, the event loop's rule).  "best" is
 the store's best FEASIBLE side at n (status != 'infeasible' and pen <= FEAS; 'best:N' in `load` uses the same rule), or
@@ -41,6 +44,7 @@ import numpy as np
 from . import store as _S
 from .events import WIN_RTOL, below, kgrid   # noqa: F401  (WIN_RTOL re-exported: the one win tolerance)
 from .packing import Packing, read
+from .thresholds import WIN_SIDE
 from .stages import FEAS_PEN as FEAS         # the one feasibility bar (max SAT penetration), = the store's pen <= 1e-9
 
 ADMIT = ('best', 'parent', 'window', 'any')
@@ -119,6 +123,36 @@ class Offer:
     gap_parent: float | None = None
     status: str | None = None      # the store row's status after the write
     sink: str | None = None        # file mode: the offers file it was appended to
+    n: int | None = None
+
+    @property
+    def kind(self) -> str:
+        """what this offer is, for a report (12-19; the store's rule and the counting rule are two questions, see
+        pk.thresholds): 'win' = below the previous best at n by more than WIN_SIDE: the only kind to report as a new
+        best or count in a yield; 'polish' = now the store's best row, by a step of at most WIN_SIDE (stored, as any
+        strict improvement is; not a win); 'near' = stored above the best (window / parent / any); 'none' = not written"""
+        if not self.written:
+            return 'none'
+        if self.gap_best is None or self.gap_best >= 0:
+            return 'near'
+        return 'win' if self.gap_best < -WIN_SIDE else 'polish'
+
+    @property
+    def win(self) -> bool:
+        """a counted new best (kind 'win'); `written` and admit='best' do not mean this"""
+        return self.kind == 'win'
+
+    def __str__(self):
+        """one report line: print(o)"""
+        at = '' if self.n is None else f' n={self.n}'
+        if not self.written:
+            return f'not stored{at}: {self.why}' + ('' if self.gap_best is None else f' ({self.gap_best:+.3e} side vs the best)')
+        ref = f'id {self.id}' if self.id is not None else f'file {self.sink}'
+        g = self.gap_best
+        what = {'win': f'WIN: {-g:.3e} side below the previous best',
+                'polish': f'polish, not a win: {-g:.3e} side below the previous best (<= {WIN_SIDE:g}); it is the best row now',
+                'near': 'near miss' + ('' if g is None else f': {g:+.3e} side above the best')}[self.kind]
+        return f'stored{at} {ref} s={self.s:.12f}: {what}'
 
 
 class Sink:
@@ -213,20 +247,20 @@ def offer(p: Packing, *, source, parent=None, ref=None, move=None, tags=(), admi
                 view.close()
     loss = why is not None and log_loss and move is not None and parent is not None
     if why is not None and not loss:
-        return Offer(False, why, s=s, pen=pen, gap_best=gb, gap_parent=gp)
+        return Offer(False, why, s=s, n=p.n, pen=pen, gap_best=gb, gap_parent=gp)
     if sink:                                             # replay sends the row through offer again (losses too)
         sink.append(dict(n=n if why == 'count' else p.n, s=s, s_str=p.s_str, sq=p.sq.tolist(), source=source,
                          parent=parent, ref=ref, move=move, tags=sorted(set(tags)), admit=admit, window=window,
                          params=params, cpu=cpu, log_loss=log_loss, t=time.time()))
         if why is None:
             sink.best[p.n] = s if p.n not in sink.best else min(s, sink.best[p.n])
-        return Offer(why is None, why, s=s, pen=pen, gap_best=gb, gap_parent=gp, sink=sink.file)
+        return Offer(why is None, why, s=s, n=p.n, pen=pen, gap_best=gb, gap_parent=gp, sink=sink.file)
     st = store if store is not None else _S.Store(store_path())
     run = source.removeprefix('run:')
     try:
         if why is not None:                              # a loss: one move-log row, no child (events.run_unit's row)
             st.record(_parent(st.db, parent), move, params, None, cpu or 0.0, run=run, s=None if why in ('count', 'infeasible') else s)
-            return Offer(False, why, s=s, pen=pen, gap_best=gb, gap_parent=gp)
+            return Offer(False, why, s=s, n=p.n, pen=pen, gap_best=gb, gap_parent=gp)
         pid, created = st.add(p, source, ref=ref, parent=parent, tags=tuple(tags),
                               pre=dict(pen=pen, **({'hash': h} if h else {})), commit=False)
         if not created and parent is not None:           # sources.import_paths: backfill a missing parent link
@@ -238,7 +272,7 @@ def offer(p: Packing, *, source, parent=None, ref=None, move=None, tags=(), admi
     finally:
         if store is None:
             st.close()
-    return Offer(True, id=pid, created=created, s=s, pen=pen, gap_best=gb, gap_parent=gp, status=status)
+    return Offer(True, id=pid, created=created, s=s, n=p.n, pen=pen, gap_best=gb, gap_parent=gp, status=status)
 
 
 def replay(dir, store=None) -> list:
