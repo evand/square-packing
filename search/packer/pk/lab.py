@@ -320,7 +320,14 @@ def report(name, path=None):
     out = [f'# try {name}: {len(R)} applications, {sum(r["cpu"] for r in R) / 3600:.2f} CPU-h'
            + (f'; seed base {P.get("seeds") or 0}' if P else '')        # a plan from before 12-02: base 0
            + (f'; references as of {P["asof"]}' if P.get('asof') else '') + (' (control once per parent)' if ctl1 else ''),
-           '', '| arm | n | ref | tries | failed | below parent | wins | best - ref | gain / CPU-h | pairs | '
+           '']
+    from .baseline import own_gain, yield_line                 # 12-19: each arm's batch rate leads; table columns below
+    for arm in sorted({r['arm'] for r in R}, key=lambda a: (a != 'ctl', a)):
+        G = [r for r in R if r['arm'] == arm]
+        g = own_gain((r['nt'], ref[r['nt']], r['s']) for r in G)
+        out += yield_line(g.score, sum(r['cpu'] for r in G) / 3600, n_trials=len(G), wins=g.wins, n_moved=g.n,
+                          label=f'arm {arm}', scope='n <= 1000, below the reference by > 1e-9 side').split('\n')
+    out += ['', '| arm | n | ref | tries | failed | below parent | wins | best - ref | summed trial side gains / CPU-h | pairs | '
            '+ / - / = vs ctl | median paired diff (score) | median output gap (score) | off-count / infeasible | '
            'graded at n: min / median gap (score) |',
            '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|']

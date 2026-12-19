@@ -1267,8 +1267,19 @@ def report(db, name):
     cfg = load(r[0]) if os.path.exists(r[0]) else {}
     T = set(cfg.get('ns') or [])                       # score: targets only (relax_cross moves bests at parent n too)
     out = [f'# campaign {name} ({r[4]}): budget {r[1]} CPU-h, units {r[2]:.0f} CPU-s, start '
-           f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(r[3]))}', '',
-           '| condition | units | apps | CPU-h | n moved | score gain | score / CPU-h | parents (new) |',
+           f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(r[3]))}', '']
+    from .baseline import own_gain, yield_line          # 12-19: the batch rate leads (all units, losers included)
+    uc = {c for c, in db.execute('SELECT DISTINCT cond FROM unit WHERE campaign=?', (name,))}
+    nc = [c for c, in db.execute('SELECT DISTINCT cond FROM nbest WHERE campaign=? ORDER BY cond', (name,))]
+    for cond in [None] + ([c for c in nc if c in uc] if len(nc) > 1 else []):   # per condition when units carry it
+        q, a = ('', (name,)) if cond is None else (' AND cond=?', (name, cond))
+        U = db.execute(f'SELECT COUNT(*), COALESCE(SUM(cpu), 0) / 3600 FROM unit WHERE campaign=? AND cpu IS NOT NULL{q}', a).fetchone()
+        g = own_gain((n, s0, s) for n, s0, s in db.execute(f'SELECT n, s0, s FROM nbest WHERE campaign=?{q}', a)
+                     if not T or n in T)
+        out += yield_line(g.score, U[1], n_trials=U[0], wins=g.wins, n_moved=g.n,
+                          label='all conditions' if cond is None else f'condition {cond}',
+                          scope='n <= 1000, target n, steps > 1e-9 side below the start best; units as trials').split('\n')
+    out += ['', '| condition | units | apps | CPU-h | n moved | score gain | score / CPU-h | parents (new) |',
            '|---|---|---|---|---|---|---|---|']
     for cond, in db.execute('SELECT DISTINCT cond FROM nbest WHERE campaign=? ORDER BY cond', (name,)).fetchall():
         U = db.execute('SELECT COUNT(*), COALESCE(SUM(apps), 0), COALESCE(SUM(cpu), 0) / 3600 FROM unit WHERE campaign=? AND '

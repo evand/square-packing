@@ -2,7 +2,8 @@
 the admit rules at and around the win tolerance, provenance and tags read back, repeats backfill a missing parent,
 the move-log row, load by id / best:N / file / .npy, ro() following PK_STORE, and file mode (Sink) + replay matching
 direct offers row for row; 'same as parent' writes nothing, log_loss rows, the grid side as the reference at an empty
-n, and the best-row rule (pen <= FEAS: a NULL or > FEAS pen row is never best).
+n, and the best-row rule (pen <= FEAS: a NULL or > FEAS pen row is never best); the per-trial rate label (cpu=) and
+pk/baseline.py (no file / a file / a stale file, own_gain's floor and per-n max, yield_line's wording).
 
   python3 pk/tests/test_offer.py
 """
@@ -11,6 +12,7 @@ import numpy as np
 D = tempfile.mkdtemp(prefix='pkoffer_')
 os.environ['PK_STORE'] = os.path.join(D, 'store.sqlite')                  # before pk.store is imported
 os.environ['PK_EVENTS'] = os.path.join(D, 'events.sqlite')               # pk.events is imported by pk.offer
+os.environ['PK_BASELINE'] = os.path.join(D, 'baseline.json')             # no live baseline in tests
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
 sys.path.insert(0, ROOT)
 from pk import offer as O
@@ -277,6 +279,42 @@ def test_grid_reference_and_best_rule():
     print('grid reference / best rule ok')
 
 
+def test_rate_and_baseline():
+    from pk import baseline as BL
+    path = fresh('rate'); st = Store(path)
+    st.add(grid(2.5), 'seed')
+    o = O.offer(grid(2.4), source='run:t', store=st)                           # no cpu: no rate, nothing appended
+    assert o.written and o.rate is None and 'trial' not in str(o), o
+    o = O.offer(grid(2.3), source='run:t', store=st, cpu=36.0)                 # 0.1 side / sqrt 4 in 0.01 CPU-h = 5 score / CPU-h
+    assert abs(o.rate - 5.0) < 1e-9 and o.kind == 'win', o
+    assert 'this trial alone: 5e+04e-4 score/CPU-h' in str(o) and 'baseline' not in str(o).split('alone:')[1].split('(')[0], str(o)
+    assert 'a label' in str(o)
+    o = O.offer(grid(2.31), source='run:t', admit='window', window=0.1, store=st, cpu=36.0)   # above the best: no rate
+    assert o.written and o.kind == 'near' and o.rate is None
+    assert BL.current() is None                                                 # no file: no baseline, no number
+    C = BL.compare(1e-4, 2.0)
+    assert C['ratio'] is None and C['verdict'].startswith('no baseline') and abs(C['rate'] - 5e-5) < 1e-15
+    json.dump(dict(M=5e-6, lo=4e-6, hi=6e-6, computed_at='2026-12-19T05:20:00'), open(os.environ['PK_BASELINE'], 'w'))
+    B = BL.current()
+    assert B and not B['stale']
+    assert BL.compare(1e-4, 2.0)['verdict'].startswith('above') and abs(BL.compare(1e-4, 2.0)['ratio'] - 10) < 1e-9
+    assert BL.compare(1e-5, 2.0)['verdict'].startswith('inside') and BL.compare(1e-6, 2.0)['verdict'].startswith('below')
+    assert BL.compare(0.0, 2.0)['verdict'].startswith('no gain') and BL.compare(1e-4, 0)['rate'] is None
+    o = O.offer(grid(2.2), source='run:t', store=st, cpu=36.0)
+    assert '1000000.0x baseline' in str(o), str(o)
+    old = os.path.getmtime(os.environ['PK_BASELINE']) - 8 * 86400
+    os.utime(os.environ['PK_BASELINE'], (old, old))
+    assert BL.current()['stale'] and 'STALE' in BL.compare(1e-4, 2.0)['verdict']
+    G = BL.own_gain([(4, 2.0, 1.9), (4, 2.0, 1.8), (4, 2.0, None), (9, 3.0, 3.0 - 5e-10), (9, 3.0, 3.1),
+                     (16, 4.0, 4.0 - 5e-7), (1001, 40.0, 30.0)])
+    assert G.n == 2 and G.wins == 1 and abs(G.score - (0.2 / 2 + 5e-7 / 4)) < 1e-12, G   # per n the max; floor; n <= 1000
+    L = BL.yield_line(G.score, 2.0, n_trials=7, wins=G.wins, n_moved=G.n)
+    assert L.startswith('yield: own gain 1000.001e-4 score at 2 n') and 'over 7 trials' in L and 'step labels' in L.split('\n')[1], L
+    os.remove(os.environ['PK_BASELINE'])
+    st.close()
+    print('rate / baseline ok')
+
+
 if __name__ == '__main__':
     test_gates()
     test_best_any_and_provenance()
@@ -286,4 +324,5 @@ if __name__ == '__main__':
     test_sink_replay()
     test_same_as_parent_and_losses()
     test_grid_reference_and_best_rule()
+    test_rate_and_baseline()
     print('all ok')
