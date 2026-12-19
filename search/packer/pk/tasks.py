@@ -20,6 +20,8 @@ a new high-priority campaign takes each slot as a unit ends.
   python3 pk/tasks.py limit [N]                            slots (default 16); `limit 0` drains for timing runs
   python3 pk/tasks.py cap CAMPAIGN [--run N] [--pending M]  per-campaign caps ('none' removes one; shown in ls)
   python3 pk/tasks.py fair [--rule recent|finished]        fairness view of active campaigns; --rule sets the tie-break
+  python3 pk/tasks.py restart [--timeout S]                the dispatcher runs the current pk/tasks.py; no unit lost
+  python3 pk/tasks.py drain on|off|status [--wait] [--timeout S]   on: no new top-level work (see "Restart, drain")
   add / repeat ... --group NAME                            campaigns of one group share as one ('none' removes it)
   add / run / repeat ... --then 'CMD' --owner WHO         readout, owner (see "Run"); add / run --once: skip known lines
 
@@ -65,6 +67,13 @@ else $CLAUDE_CODE_SESSION_ID (never inside a pool unit).  A campaign with an own
 readout left, and no live `run` / `wait` on it is flagged ORPHAN in `ls` (tasks.orphans() for other tools).
 `cancel` keeps pending units as held (not run, not lost; `resume` or a new `add` queues them again); `--drop` deletes.
 Logs: runs/tasks/<campaign>/log (every unit, appended when it ends), u<id>.log (a failed unit's own output).
+Restart, drain (12-19).  `restart` sends the dispatcher SIGHUP: it ends its loop pass and exec's the current code in the
+same process (same pid, the lock held throughout), so running units stay its children and are recorded as before;
+it refuses code that does not compile.  A dispatcher that starts and finds running units of a dead or killed one adopts
+those still alive (they count as running; their rows close when they end, exit status and CPU unknown, not failures)
+and closes the rows of the dead ones.  `drain on`: no new top-level unit starts (repeat campaigns and `now` units
+included); units queued from inside a running unit (an Executor or `add` in a unit: $PK_POOL_UNIT) still start, so
+nested work finishes; `drain on --wait` returns 0 once nothing runs; `drain off` lets the held work start.
 """
 from __future__ import annotations
 import argparse, fcntl, importlib.util, json, os, pickle, resource, shlex, shutil, signal, sqlite3, subprocess, sys, threading, time, traceback
@@ -105,7 +114,8 @@ ADDED = (('campaign', 'every', 'REAL'), ('campaign', 'max_run', 'INT'), ('campai
          ('campaign', 'ro_t', 'REAL'),         # 11-30: readout claimed at (NULL: not run in this drain)
          ('campaign', 'ro_who', 'TEXT'),       # 11-30: process running it ('pid:start ticks')
          ('campaign', 'ro_rc', 'INT'),         # 11-30: its exit status (NULL: running, or its runner died)
-         ('campaign', 'ro_end', 'REAL'))       # 11-30: when it ended
+         ('campaign', 'ro_end', 'REAL'),       # 11-30: when it ended
+         ('unit', 'nested', 'INT'))            # 12-19: 1: queued from inside a pool unit (runs while draining)
 # 11-30: tables and triggers created after the columns above.  The triggers record which units of a tracked campaign
 # ended and which of them ended ok, from the dispatcher's own statements (_finish deletes the running unit, then adds
 # rc==0 to units, in one transaction), so they work under a dispatcher that predates them.
@@ -154,6 +164,11 @@ def limit(db):
     return int(r[0]) if r else LIMIT
 
 
+def draining(db):
+    r = db.execute("SELECT value FROM ctl WHERE key='drain'").fetchone()
+    return bool(r and r[0])
+
+
 def runnable():
     """runnable threads on the machine, this reader excluded"""
     return int(open('/proc/loadavg').read().split()[3].split('/')[0]) - 1
@@ -161,9 +176,10 @@ def runnable():
 
 # ------------------------------------------------------------------ the dispatcher
 
-def _pick(db, now, urgent=False):
+def _pick(db, now, urgent=False, drain=False):
     """-> (campaign, unit id or None, repeat cmd, cwd) of the next unit, or None.  urgent: only `now` campaigns, and a
-    repeat one only while it has no running unit (the over-limit start, see dispatch)"""
+    repeat one only while it has no running unit (the over-limit start, see dispatch).  drain (12-19): only units
+    queued from inside a pool unit (no repeat starts)"""
     own_run = "(SELECT COUNT(*) FROM unit WHERE campaign=c.name AND state='running')"
     if fair_rule(db) == 'finished':                  # before 11-28: per campaign, then lifetime units + fails
         order = f"{own_run}, units + fails, t0"
@@ -173,8 +189,9 @@ def _pick(db, now, urgent=False):
                  "CASE WHEN c.grp IS NULL THEN COALESCE(c.last_start, c.t0) ELSE (SELECT COALESCE(MAX(g.last_start), "
                  "MIN(g.t0)) FROM campaign g WHERE g.grp=c.grp) END, COALESCE(c.last_start, c.t0), t0")
     return db.execute(
-        "SELECT name, (SELECT MIN(id) FROM unit WHERE campaign=name AND state='pending') u, repeat, cwd FROM campaign c "
-        "WHERE status='active' AND next_t<=? AND (u IS NOT NULL OR repeat IS NOT NULL) "
+        "SELECT name, (SELECT MIN(id) FROM unit WHERE campaign=name AND state='pending'" + (" AND nested IS NOT NULL" if drain else "") +
+        ") u, repeat, cwd FROM campaign c "
+        f"WHERE status='active' AND next_t<=? AND (u IS NOT NULL OR {'0' if drain else 'repeat IS NOT NULL'}) "
         "AND NOT (every IS NOT NULL AND EXISTS (SELECT 1 FROM unit WHERE campaign=name AND state='running')) "   # --every: one at a time, even when a unit hangs past the interval
         "AND (max_run IS NULL OR (SELECT COUNT(*) FROM unit WHERE campaign=name AND state='running') < max_run) "   # cap --run
         + (f"AND prio<={PRIO['now']} AND (u IS NOT NULL OR NOT EXISTS (SELECT 1 FROM unit WHERE campaign=name AND state='running')) "
@@ -213,10 +230,11 @@ def _launch(db, pick, urgent=False):
 
 
 def _finish(db, uid, name, rc, cpu, wall):
+    """rc None (12-19): an adopted unit, exit status unknown: not a failure, the failure count is left as it is"""
     now = time.time()
     f = os.path.join(DIR, name, f'u{uid}.log')
-    fail = rc not in (0, EX_IDLE)
-    if not fail:                                     # kept only on failure; one log per campaign otherwise
+    fail = rc not in (0, EX_IDLE, None)
+    if not fail and os.path.exists(f):               # kept only on failure; one log per campaign otherwise
         if os.path.getsize(f):
             with open(f, 'rb') as a, open(os.path.join(DIR, name, 'log'), 'ab') as b:
                 b.write(a.read())
@@ -227,7 +245,7 @@ def _finish(db, uid, name, rc, cpu, wall):
     db.execute('UPDATE campaign SET cpu=cpu+?, wall=wall+?, max_wall=MAX(max_wall, ?), units=units+?, fails=fails+?, '
                'consec=CASE WHEN ? THEN consec+1 WHEN ? THEN consec ELSE 0 END, '
                'last_work=CASE WHEN ?=0 THEN ? ELSE last_work END, next_t=CASE WHEN ? THEN ? ELSE next_t END WHERE name=?',
-               (cpu, wall * (rc != EX_IDLE), wall, rc == 0, fail, fail, rc == EX_IDLE, rc, now, rc == EX_IDLE, now + BACKOFF, name))
+               (cpu, wall * (rc != EX_IDLE), wall, rc == 0, fail, fail, rc in (EX_IDLE, None), rc, now, rc == EX_IDLE, now + BACKOFF, name))
     db.execute('UPDATE campaign SET next_t=?+every WHERE name=? AND every IS NOT NULL', (now, name))
     st, rep, budget, used, consec, last, every = db.execute('SELECT status, repeat, budget_h, cpu, consec, last_work, every '
                                                             'FROM campaign WHERE name=?', (name,)).fetchone()
@@ -282,24 +300,114 @@ def _unitlog(uid, name, rc, cpu, wall, row):
         UL.log(uid='p:' + (pool_ref(name, uid, row[1]) if row and row[1] else f'{name}:{uid}'), lvl='pool', src='pool', campaign=name, arm=(cmd[2] if cmd and len(cmd) > 2 and cmd[1] == '-m'
                                                                                else os.path.basename(cmd[1]) if cmd and len(cmd) > 1 else None),
                t0=row[1] if row else None, cpu=round(cpu, 3), wall=round(wall, 3), code=None,
-               st='ok' if rc == 0 else 'none' if rc == EX_IDLE else 'timeout' if rc in (-9, 137) else 'exception',
+               st='ok' if rc == 0 else 'none' if rc == EX_IDLE else 'unknown' if rc is None else 'timeout' if rc in (-9, 137) else 'exception',
                info=dict(rc=rc, cmd=[str(c)[:200] for c in cmd[:40]] if cmd else None))
     except Exception:
         pass
 
 
-def dispatch():
-    lock = open(os.path.join(DIR, 'dispatcher.lock'), 'w')
+class _Kept:
+    """12-19: a running unit carried over an in-place restart: still our child, reaped by wait4 as before"""
+    def __init__(self, pid):
+        self.pid, self.returncode = pid, None
+
+
+def _started(pid):
+    """start time (epoch) of process pid, or None"""
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return                                       # one is already running
+        btime = next(float(l.split()[1]) for l in open('/proc/stat') if l.startswith('btime'))
+        return btime + int(open(f'/proc/{pid}/stat').read().rsplit(')', 1)[1].split()[19]) / os.sysconf('SC_CLK_TCK')
+    except (OSError, IndexError, ValueError, StopIteration):
+        return None
+
+
+def _carry(db, live, adopted):
+    """12-19: the running rows at dispatcher start (this replaces deleting them).  Our own children (after an in-place
+    restart) go back into `live`; a live unit of an earlier dispatcher (killed, crashed) is adopted: it counts as running
+    and its row is closed when its process is gone; a row whose process is gone is closed now.  -> rows closed"""
+    gone = 0
+    for uid, name, pid, t0, prio in db.execute("SELECT u.id, u.campaign, u.pid, u.t0, c.prio FROM unit u LEFT JOIN campaign c "
+                                               "ON c.name=u.campaign WHERE u.state='running'").fetchall():
+        try:
+            urgent = prio is not None and prio <= PRIO['now']
+            try:
+                os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT); child = True     # (a zombie counts)
+            except ChildProcessError:
+                child = False
+            if child:
+                live[pid] = (_Kept(pid), uid, name, t0, urgent); continue
+            st, who = _started(pid), _proc(pid)
+            try:
+                sid = os.getsid(pid)
+            except OSError:
+                sid = None
+            if who and st is not None and t0 - 2 <= st <= t0 + 60 and sid == pid:   # the unit's process, not a reused pid
+                adopted[pid] = (who, uid, name, t0, urgent); continue
+            _finish(db, uid, name, None, 0.0, 0.0); gone += 1
+        except Exception as e:                       # never die on a strange row: close it
+            print(f'carry: unit {uid} of {name} (pid {pid}): {e!r}; row closed', flush=True)
+            try:
+                if db.in_transaction:
+                    db.execute('ROLLBACK')
+                _finish(db, uid, name, None, 0.0, 0.0); gone += 1
+            except Exception as e2:
+                print(f'carry: closing unit {uid} failed too: {e2!r}', flush=True)
+    return gone
+
+
+HUP = []             # 12-19: SIGHUP seen (`restart`): exec at the end of the loop pass
+
+
+def _reexec(db, lock, ema):
+    """12-19: exec the current pk/tasks.py in this process (`restart`).  The pid stays, so running units stay our children
+    (reaped by wait4 with exit status and rusage).  The flock belongs to the open lock file, so the fd is kept across the
+    exec (inheritable, its number in $PK_TASKS_EXEC) and the lock never lapses: no `add` can start a second dispatcher
+    in between.  -> a new db connection if the exec did not happen"""
+    f = os.path.abspath(__file__)
+    try:
+        compile(open(f).read(), f, 'exec')
+    except Exception as e:
+        print(f'restart refused: {f} does not compile ({e!r}); still on the old code', flush=True); return db
+    print(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} restart: exec of the current code in pid {os.getpid()}", flush=True)
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP})   # until the new code catches it (the default kills)
+    os.set_inheritable(lock.fileno(), True); db.close()
+    sys.stdout.flush(); sys.stderr.flush()
+    try:
+        os.execve(sys.executable, [sys.executable, f, '_dispatch'], dict(os.environ, PK_TASKS_EXEC=f'{lock.fileno()}:{ema:.4f}'))
+    except OSError as e:
+        print(f'restart: exec failed ({e!r}); still on the old code', flush=True)
+        os.set_inheritable(lock.fileno(), False); signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGHUP})
+        return connect()
+
+
+def dispatch():
+    path, ema, lock = os.path.join(DIR, 'dispatcher.lock'), 0.0, None
+    ex = os.environ.pop('PK_TASKS_EXEC', None)       # 12-19: an in-place restart: the lock came with this fd (_reexec)
+    if ex:
+        try:
+            fd, e = ex.split(':'); fd = int(fd)
+            if os.fstat(fd).st_ino == os.stat(path).st_ino:
+                lock = os.fdopen(fd, 'w'); os.set_inheritable(fd, False); ema = float(e)
+        except (OSError, ValueError) as e:
+            print(f'restart: lock fd not usable ({e!r}); taking the lock anew', flush=True)
+    if lock is None:
+        lock = open(path, 'w')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return                                   # one is already running
+    signal.signal(signal.SIGHUP, lambda *a: HUP.append(1))
     db = connect()
-    n = db.execute("DELETE FROM unit WHERE state='running'").rowcount      # a dead dispatcher's units: they finish on
-    if n:                                            # their own and count as outside load until then
-        print(f'{n} units of an earlier dispatcher left to finish unrecorded', flush=True)
-    live, ema, last_sample, last_busy, last_ro = {}, 0.0, 0.0, time.time(), 0.0
-    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))    # units keep running, as after a crash
+    live, adopted = {}, {}                           # adopted: pid -> ('pid:ticks', uid, name, t0, urgent) (_carry)
+    gone = _carry(db, live, adopted)
+    db.executemany('INSERT OR REPLACE INTO ctl VALUES (?,?)', [('disp_pid', os.getpid()), ('disp_t', time.time()),
+                                                              ('disp_kept', len(live)), ('disp_adopted', len(adopted))])
+    if ex or live or adopted or gone:
+        print(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} dispatcher pid {os.getpid()} {'restarted in place' if ex else 'up'}: "
+              f'{len(live)} running units kept, {len(adopted)} adopted, {gone} rows of ended units closed', flush=True)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGHUP})
+    last_sample, last_busy, last_ro = 0.0, time.time(), 0.0
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))    # units keep running, as after a crash (the next one adopts them)
     while True:
         now = time.time()
         while live:                                  # reap
@@ -316,19 +424,25 @@ def dispatch():
             p.returncode = os.waitstatus_to_exitcode(status)
             _finish(db, uid, name, p.returncode, ru.ru_utime + ru.ru_stime, now - t0)
         if now - last_sample >= 1.0:
-            ema, last_sample = 0.8 * ema + 0.2 * max(0, runnable() - 1 - len(live)), now     # - 1: the dispatcher itself
-        cap = limit(db)
+            for pid, (who, uid, name, t0, _) in list(adopted.items()):     # 12-19: adopted units end when their process is gone
+                try:
+                    if _proc(pid) != who:
+                        del adopted[pid]; _finish(db, uid, name, None, 0.0, now - t0)
+                except Exception as e:
+                    adopted.pop(pid, None); print(f'adopted unit {uid} of {name}: {e!r}; dropped', flush=True)
+            ema, last_sample = 0.8 * ema + 0.2 * max(0, runnable() - 1 - len(live) - len(adopted)), now     # - 1: the dispatcher itself
+        cap, drain = limit(db), draining(db)
         outside = 0 if os.environ.get('PK_TASKS_NO_OUTSIDE') else max(0, round(ema - NOISE))     # (tests on a busy machine)
-        urgent = sum(r[4] for r in live.values())  # running `now` units: up to cap of them, over the limit
+        urgent = sum(r[4] for r in live.values()) + sum(r[4] for r in adopted.values())  # running `now` units: up to cap of them, over the limit
         while urgent < cap:
-            p = _pick(db, now, urgent=True)
+            p = _pick(db, now, urgent=True, drain=drain)
             if not p:
                 break
             r = _launch(db, p, True)
             if r:
                 live[r[0].pid] = r; urgent += 1
-        while len(live) + outside < cap:
-            p = _pick(db, now)
+        while len(live) + len(adopted) + outside < cap:
+            p = _pick(db, now, drain=drain)
             if not p:
                 break
             r = _launch(db, p)
@@ -339,13 +453,15 @@ def dispatch():
             for n, in db.execute(f"SELECT name FROM campaign c WHERE {_DUE}").fetchall():
                 if _ro_stale(db, n):
                     _readout_detached(n)
-        if live:
+        if live or adopted:
             last_busy = now
         elif now - last_busy > LINGER and not _work_left(db):
             fcntl.flock(lock, fcntl.LOCK_UN)         # then look once more: an `add` that saw the lock held has
             if not _work_left(db):                   # committed by now, and one that comes later starts a new dispatcher
                 return
             fcntl.flock(lock, fcntl.LOCK_EX)
+        if HUP:                                      # 12-19: `restart`, at the end of a pass (nothing half done)
+            HUP.clear(); db = _reexec(db, lock, ema)
         time.sleep(0.1)
 
 
@@ -433,9 +549,9 @@ def add(name, cmds, prio='normal', cwd=None, group=None, once=False, then=None, 
     _meta(db, name, then, owner, once or then is not None or track)
     db.execute("UPDATE unit SET state='pending' WHERE campaign=? AND state='held'", (name,))
     db.execute('UPDATE campaign SET ro_t=NULL, ro_who=NULL, ro_rc=NULL, ro_end=NULL WHERE name=?', (name,))  # a new drain
-    tq = time.time()
-    db.executemany("INSERT INTO unit(campaign, cmd, cwd, state, tq) VALUES (?,?,?,'pending',?)",
-                   [(name, c, cwd, tq) for c in js])
+    tq, nested = time.time(), 1 if os.environ.get('PK_POOL_UNIT') else None     # nested: queued by a pool unit (drain)
+    db.executemany("INSERT INTO unit(campaign, cmd, cwd, state, tq, nested) VALUES (?,?,?,'pending',?,?)",
+                   [(name, c, cwd, tq, nested) for c in js])
     mp = db.execute('SELECT max_pending FROM campaign WHERE name=?', (name,)).fetchone()[0]
     drop = 0
     if mp is not None:                               # cap --pending: keep the newest mp pending units
@@ -701,6 +817,79 @@ def cap(name, run=False, pending=False):
     return db.execute('SELECT max_run, max_pending FROM campaign WHERE name=?', (name,)).fetchone()
 
 
+def _dispatchers():
+    """12-19: [(pid, handles SIGHUP)] of the dispatcher processes of this pool (DIR)"""
+    out = []
+    for d in os.listdir('/proc'):
+        try:
+            a = open(f'/proc/{d}/cmdline', 'rb').read().decode(errors='replace').split('\0')
+            if '_dispatch' not in a or not any(x.endswith('tasks.py') for x in a):
+                continue
+            env = dict(x.split('=', 1) for x in open(f'/proc/{d}/environ', 'rb').read().decode(errors='replace').split('\0') if '=' in x)
+            tool = next(x for x in a if x.endswith('tasks.py'))
+            cwd = os.readlink(f'/proc/{d}/cwd')
+            dflt = os.path.join(os.path.dirname(os.path.join(cwd, tool)), '..', 'runs', 'tasks')
+            if os.path.realpath(env.get('PK_TASKS') or dflt) != os.path.realpath(DIR):
+                continue
+            st = dict(l.split(':', 1) for l in open(f'/proc/{d}/status') if ':' in l)
+            out.append((int(d), bool((int(st['SigCgt'], 16) | int(st['SigBlk'], 16)) >> (signal.SIGHUP - 1) & 1)))
+        except (OSError, ValueError, KeyError, StopIteration):
+            continue
+    return out
+
+
+def restart(timeout=60.0):
+    """12-19: make the running dispatcher exec the current code (docstring "Restart, drain") -> exit status"""
+    f = os.path.abspath(__file__)
+    try:
+        compile(open(f).read(), f, 'exec')
+    except Exception as e:
+        print(f'restart: {f} does not compile, nothing done: {e!r}'); return 1
+    db, ds = connect(), _dispatchers()
+    if not ds:
+        print('restart: no dispatcher running, nothing to restart (the next add, or `tasks.py up`, starts one with the '
+              'current code)'); return 0
+    old = [p for p, hup in ds if not hup]
+    if old:
+        print(f"restart: dispatcher pid {', '.join(map(str, old))} predates `restart` (no SIGHUP handler; a HUP would kill it); "
+              f'switch over once by hand: kill {old[0]}; python3 pk/tasks.py up  (the new dispatcher adopts the running units)')
+        return 1
+    pid, t = ds[0][0], time.time()
+    os.kill(pid, signal.SIGHUP)
+    while time.time() < t + timeout:
+        r = dict(db.execute("SELECT key, value FROM ctl WHERE key LIKE 'disp_%'"))
+        if r.get('disp_t', 0) >= t and int(r.get('disp_pid', 0)) == pid:
+            print(f"restart: dispatcher pid {pid} runs the current code (pk/tasks.py of "
+                  f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(os.path.getmtime(f)))}); "
+                  f"{int(r.get('disp_kept', 0))} running units kept, {int(r.get('disp_adopted', 0))} adopted")
+            return 0
+        time.sleep(0.2)
+    print(f'restart: sent SIGHUP to pid {pid}, but it did not start again within {timeout:g} s; see {DIR}/dispatcher.log')
+    return 1
+
+
+def drain(mode='status', wait=False, timeout=None, poll=1.0):
+    """12-19: the drain switch (docstring "Restart, drain"); prints the state -> exit status (wait: 0 quiet, 2 timeout)"""
+    db = connect()
+    if mode in ('on', 'off'):
+        db.execute("INSERT OR REPLACE INTO ctl VALUES ('drain', ?)", (int(mode == 'on'),))
+        if mode == 'off':
+            ensure_dispatcher()
+    t_end = None if timeout is None else time.time() + timeout
+    while True:
+        run, nest, held = db.execute("SELECT (SELECT COUNT(*) FROM unit WHERE state='running'), (SELECT COUNT(*) FROM unit u "
+                                     "JOIN campaign c ON c.name=u.campaign WHERE u.state='pending' AND nested IS NOT NULL "
+                                     "AND c.status='active'), (SELECT COUNT(*) FROM unit u JOIN campaign c ON c.name=u.campaign "
+                                     "WHERE u.state='pending' AND nested IS NULL AND c.status='active')").fetchone()
+        quiet = not run and not nest
+        if not wait or quiet or (t_end is not None and time.time() >= t_end):
+            break
+        time.sleep(poll)
+    print(f"drain {'on' if draining(db) else 'off'}; running units {run}; nested units pending {nest}; "
+          f"top-level units pending {held}" + ('; quiet' if quiet else ''), flush=True)
+    return 0 if not wait or quiet else 2
+
+
 def ls(show_done=5, prefix=None):
     db = connect()
     rows = db.execute("SELECT name, prio, status, note, units, fails, cpu, wall, max_wall, repeat IS NOT NULL, budget_h, max_run, max_pending, "
@@ -743,7 +932,8 @@ def ls(show_done=5, prefix=None):
         print(f'total ({prefix}*): {tot_n} campaigns, {tot_u} ok, {tot_f} fail, {tot_cpu / 3600:.3f} CPU-h')
     run = db.execute("SELECT COUNT(*) FROM unit WHERE state='running'").fetchone()[0]
     cap, outside = limit(db), max(0, runnable() - run)
-    print(f'limit {cap}; running units {run}; outside load ~{outside}; idle ~{max(0, cap - run - outside)}')
+    print(f'limit {cap}; running units {run}; outside load ~{outside}; idle ~{max(0, cap - run - outside)}' +
+          ('; DRAINING: no new top-level units (tasks.py drain off)' if draining(db) else ''))
 
 
 def _age(s):
@@ -832,7 +1022,7 @@ class Executor:
 
     def _poll(self):
         global UNIT_CPU
-        db = connect()
+        db, miss = connect(), {}                     # miss: call -> when its unit was first seen gone without a result
         while not self.stop:
             with self.lock:
                 calls = list(self.calls.items())
@@ -846,10 +1036,13 @@ class Executor:
                     UNIT_CPU += cpu
                 elif paused:                         # nothing more will run: fail now, so the script stops and says why
                     ok, v = False, RuntimeError(f'campaign {self.campaign} paused: {paused[0]}')
-                elif p not in live:                  # its unit ended without a result (killed, cancelled)
-                    ok, v = False, RuntimeError(f'unit of {p} ended without a result')
-                else:
+                elif p not in live and time.time() - miss.setdefault(p, time.time()) > 5:   # its unit ended without a result
+                    ok, v = False, RuntimeError(f'unit of {p} ended without a result')        # (killed, cancelled); 12-19: after a
+                else:                                                                         # 5 s grace (a .done written as the row closed)
+                    if p in live:
+                        miss.pop(p, None)
                     continue
+                miss.pop(p, None)
                 if not f.cancelled():
                     f.set_result(v) if ok else f.set_exception(v)
                 with self.lock:
@@ -981,6 +1174,12 @@ def main():
     p = sp.add_parser('cap'); p.add_argument('name'); p.add_argument('--run', type=capv, default=False)
     p.add_argument('--pending', type=capv, default=False)
     sp.add_parser('_dispatch'); sp.add_parser('up')
+    sp.add_parser('restart', help='the running dispatcher execs the current code; running units are kept').add_argument(
+        '--timeout', type=float, default=60.0)
+    p = sp.add_parser('drain', help='on: no new top-level units start (repeat and `now` campaigns included); units queued '
+                      'from inside a running unit still start')
+    p.add_argument('mode', nargs='?', default='status', choices=('on', 'off', 'status'))
+    p.add_argument('--wait', action='store_true', help='return 0 once nothing runs (2 on --timeout)'); p.add_argument('--timeout', type=float)
     p = sp.add_parser('_call'); p.add_argument('path')
     a = ap.parse_args(raw[:cut])
     argv = raw[cut + 1:]
@@ -1051,6 +1250,10 @@ def main():
         sys.exit(_call(a.path))
     elif a.cmd == 'up':                          # after a reboot: resume what is active
         connect(); ensure_dispatcher()
+    elif a.cmd == 'restart':
+        sys.exit(restart(a.timeout))
+    elif a.cmd == 'drain':
+        sys.exit(drain(a.mode, a.wait, a.timeout))
     elif a.cmd == 'cap':
         mr, mp = cap(a.name, a.run, a.pending)
         print(f"{a.name}: run {'unlimited' if mr is None else mr}, pending {'unlimited' if mp is None else mp}")
