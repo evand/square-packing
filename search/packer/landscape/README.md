@@ -33,3 +33,16 @@ solver: side, full-precision coordinates (the deterministic polish's fixed point
 It is written from the census reference of the search tooling (not in this repo); the census rule is on the page
 ("Distinct").  The v2 tour (50 legs) is kept unchanged; v3 inserts the detour where the v2 tour reaches the detour's
 bridge stop.  Examples for the page's Section 2: `export.py` `EXAMPLES`.
+
+## v3, deduplicated (2026-12-20, 1,228 minima: 1,225 certified + 3 numerically verified)
+
+    python3 landscape/mapdata.py --out runs/landscape110/v3d/map --extra runs/landscape110/v3d/extra.json
+    ./landscape/mapenv.sh python3 landscape/layout.py runs/landscape110/v3d/map        # seed 4 of 0-4 (fill rule)
+    python3 landscape/export.py --map runs/landscape110/v3d/map --tour3 --index-map runs/landscape110/v3d/index_map.json
+
+The 208 numerically verified minima of v3 went through `search/exact/exactsolve.py`, and those that are not local
+minima through `search/exact/pipeline.py` (descent, solve again); a minimum is its exact side (`pk/identity.py`).
+`v3d/extra.json` entries carry `cls` (certified / weak) and the solver's `status` (flat-motion count); the census rule
+and counts are on the page ("Census", "Distinct").  The tour (v2 + v3 detour) is unchanged: `index_map.json` maps each
+v3 census index to the minimum it is now (two detour stops are one minimum; one stop is a non-minimum point that
+descends to a nearby one); `export.py` keeps the first stop's coordinates for a shared minimum.

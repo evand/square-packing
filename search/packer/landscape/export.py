@@ -15,6 +15,7 @@ Coordinates are integers: x, y in 1e-4 units, theta in 1e-2 degrees.  Sides as s
 
 v3 (12-19):  python3 landscape/export.py --map runs/landscape110/v3/map --tour3
   --map: census from that dir (mapdata.py --extra: certified + numerically verified minima; rows get cert 1 / 0);
+  --index-map: census rebuilt after the tour (v3 deduplicated, 12-20): where each tour3 stop's minimum sits now.
   --tour3: tour v2 plus the detour of tour3.py (runs/landscape110/tour3/{reps,detour}.json) inserted where the v2 tour
   reaches the detour's bridge stop; stops are tour3's reps (v2 reps first, same indices);
   examples: the packings of EXAMPLES (census minima by side prefix, or store ids above 11), drawn in the box symmetry
@@ -62,8 +63,8 @@ def tsym_ang(th, g):
 EXAMPLES = dict(
     record='10.99678339663', turned='10.99797351446',              # the best of each structure
     twin_a='10.99797351446', twin_b=(4040628, 'twin_a'),                        # one side, two packings (a loose pocket)
-    eq_a='10.99917623518#0', eq_b='10.99917623518#1',               # one side, two islands
-    step='10.99919336187', spur='10.99921703144',                   # stepped arm; 51 tilted
+    eq_a='10.99917623518', eq_b=(4086660, 'eq_a'),                  # one side, two pocket fillings (one minimum since 12-20)
+    step='10.9991933618', spur='10.99921703144',                   # stepped arm; 51 tilted
     alt_split=71579, alt_bridge=153700, alt_single=58278)           # above 11: other layouts
 
 
@@ -98,6 +99,7 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--out', default=SITE); ap.add_argument('--no-forces', action='store_true')
     ap.add_argument('--map', default=f'{RUN}/map'); ap.add_argument('--tour3', action='store_true')
     ap.add_argument('--loop-at', type=int, default=3, help='--tour3 without a bridge: mirrored-V legs (from the record) before the loop')
+    ap.add_argument('--index-map', help='JSON {v3 census index: index in --map}: tour3 stops (v3_index) in a rebuilt census')
     a = ap.parse_args()
     MAP = a.map if os.path.isabs(a.map) else os.path.join(PK, a.map)
     M = json.load(open(f'{MAP}/minima.json')); D = np.load(f'{MAP}/fpD.npy'); L = json.load(open(f'{MAP}/layout.json'))
@@ -107,7 +109,8 @@ def main():
     from pk.store import Store
     st = Store(); status = {r[0]: r[1] for r in st.db.execute("SELECT key, status FROM minimum WHERE n = 110")}
     census = [dict(S=m['S'], tilted=110 - int(m['fam'][2]), counts=[int(v) for v in m['fam']], island=rank[lab[i]],
-                   flat=nflat(status.get(m['key'])) if m['key'] else None, cert=int(m.get('cls', 'certified') == 'certified'),
+                   flat=nflat(status.get(m['key'])) if m['key'] else (nflat(m['status']) if m.get('status') else None),
+                   cert=int(m.get('cls', 'certified') == 'certified'),
                    xy=[round(v, 4) for v in L['xy'][i]], sq=m['sq']) for i, m in enumerate(M)]
     # ---- tour v2 (+ v3 detour)
     R = json.load(open(f'{RUN}/tour3/reps.json' if a.tour3 else f'{RUN}/tour2/reps.json')); cyc = json.load(open(f'{RUN}/tour2/cycle.json'))
@@ -117,13 +120,17 @@ def main():
             by.setdefault(m['S'][:13], []).append(i)
         for r in R:
             if 'v3_index' in r:
-                r['census_index'] = r['v3_index']
+                r['census_index'] = json.load(open(a.index_map))[str(r['v3_index'])] if a.index_map else r['v3_index']
             else:
                 h = by[r['S'][:13]]; assert len(h) == 1, r['S']; r['census_index'] = h[0]
     stops = [dict(S=r['S'], census_index=r['census_index'], tilted=r['tilted'], island=rank[lab[r['census_index']]]) for r in R]
     # one copy per minimum: tour stops are drawn everywhere (census, map, tour) from the tour's own file; copies of a
     # minimum can differ by flat motions / slack (up to ~0.5 at 110), which would show as a jump between sections
+    seen = set()
     for r in R:
+        if r['census_index'] in seen:                  # two stops on one minimum (a rebuilt census merged them): first wins
+            continue
+        seen.add(r['census_index'])
         Lr = [l.split() for l in open(os.path.join(PK, r['path']))]
         n = int(Lr[0][0]); census[r['census_index']]['sq'] = [round(float(v) * f) for l in Lr[1:n + 1] for v, f in zip(l[:3], (1e4, 1e4, 100))]
     legs = [dict(i=l['i'], j=l['j'], ok=l.get('ok'), s=l.get('s'), frames=[[round(s_, 6), enc_rad(q)] for s_, q in l.get('frames', [])])

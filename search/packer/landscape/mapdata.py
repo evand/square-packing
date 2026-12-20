@@ -6,7 +6,8 @@ weak / unresolved left out until re-certified), junction-aware role counts, all-
   python3 landscape/mapdata.py --out runs/landscape110/v3/map --extra runs/landscape110/v3/extra.json   (census v3, 12-19)
 
 --extra: further minima that are not exactsolve-certified (numerically verified: a deterministic polish returns them
-unchanged), JSON list of {S, sq (x, y, theta deg), s_coords, store_id}; written with cls 'numerical'.
+unchanged), JSON list of {S, sq (x, y, theta deg), s_coords, store_id[, cls]}; written with the entry's cls
+('certified' when exactsolve has certified it since, see README "v3, deduplicated"), default 'numerical'.
 
 Writes minima.json (key, S, family, display orientation g = (transpose, flip y, flip x) applied to the stored
 packing, packing in 1e-4 / 1e-2 deg ints) and fpD.npy (n x n, pk.fingerprint distance)."""
@@ -85,7 +86,8 @@ def load_extra(path):
         sq = np.asarray(e['sq'], float)
         pen = Packing(float(e['s_coords']), sq).max_pen()
         assert pen <= 1e-9, (e['S'], pen)
-        out.append(dict(key=None, S=e['S'], cls='numerical', pid=e.get('store_id'), s=float(e['s_coords']), sq=sq))
+        out.append(dict(key=None, S=e['S'], cls=e.get('cls', 'numerical'), pid=e.get('store_id'), s=float(e['s_coords']), sq=sq,
+                        status=e.get('status')))
     return out
 
 
@@ -110,6 +112,7 @@ def main():
     for m, e in zip(M, G):
         m['sq'] = sym(m['sq'], m['s'], *e); m['g'] = e
     json.dump([dict(key=m['key'], S=m['S'][:16], pid=m['pid'], cls=m['cls'], fam=family(m['sq']), g=m['g'],
+                    **(dict(status=m['status']) if m.get('status') else {}),
                     sq=[v for x, y, th in m['sq'] for v in (round(x * 1e4), round(y * 1e4), round(th * 100))])
                for m in M], open(f'{a.out}/minima.json', 'w'), separators=(',', ':'))
     print(f'{n} minima ({sum(m["cls"] == "certified" for m in M)} certified), distances in {time.time() - t:.0f} s -> {a.out}')
