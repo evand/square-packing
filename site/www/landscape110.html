@@ -46,6 +46,12 @@ button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--a
 .sw{display:inline-block;width:11px;height:11px;border:1px solid var(--sq-stroke);vertical-align:-1px;margin-right:5px}
 ul.notes{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:6px}
 .err{color:var(--red);font-family:var(--mono);font-size:.8rem}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+.gallery figure{margin:0;display:flex;flex-direction:column;gap:6px;min-width:0}
+.gallery figure.click canvas{cursor:pointer}
+.gallery figcaption{font-family:var(--mono);font-size:.74rem;color:var(--muted);line-height:1.45}
+.gallery figcaption b{color:var(--ink);font-weight:500}
+#board{border-left:3px solid var(--accent);padding-left:12px}
 @media (prefers-reduced-motion: reduce){*{scroll-behavior:auto}}
 
 html,body{height:auto}
@@ -60,11 +66,13 @@ html,body{height:auto}
   <header class="col">
     <div class="eyebrow">Square Packing Atlas · n = 110</div>
     <h1>The s(110) landscape</h1>
-    <p class="lede">We know <b id="f-count">—</b> different ways to pack 110 unit squares into a square of side less than 11. Each one is a local minimum: no small motion of the squares lets the box shrink. They differ in side by at most <span class="num" id="f-spread">—</span>, they share one structure, and the deepest of them sit in two pockets. This page shows what that means for anyone hunting for a better packing.</p>
+    <p class="lede">We know <b id="f-count">—</b> different ways to pack 110 unit squares into a square of side less than 11. Each one is a local minimum: no small motion of the squares lets the box shrink. They differ in side by at most <span class="num" id="f-spread">—</span> and they come in two structures. The deepest of them sit in two pockets of the first structure; the second, found in November and December, has its best minimum about 0.0012 higher. This page shows what that means for anyone hunting for a better packing.</p>
     <div class="facts">
       <div><b id="f-best">—</b>best known side</div>
       <div><b>330</b>coordinates to vary</div>
-      <div><b id="f-n">—</b>certified minima below 11</div>
+      <div><b id="f-n">—</b>minima below 11</div>
+      <div><b id="f-cert">—</b>of them certified exactly</div>
+      <div><b id="f-isl">—</b>islands</div>
       <div><b id="f-bar">—</b>typical expansion to switch</div>
     </div>
     <p id="loaderr" class="err" hidden></p>
@@ -73,28 +81,61 @@ html,body{height:auto}
   <section>
     <div class="col">
       <div class="eyebrow">1 · The census</div>
-      <h2>Hundreds of floors, two deep pockets</h2>
-      <p>Each dot is one certified local minimum, placed by its side length. Below 11 there is a single structure: a band of squares tilted about 28° along the left wall, a band tilted about 62° along the bottom, and 64 to 70 squares parallel to the walls filling the rest. The rows sort the minima by how many squares are tilted. That one number is the clearest dividing line in the census: 42 and 43 tilted squares hold the deepest minima, and every step away from them costs depth.</p>
+      <h2>Over a thousand floors, two deep pockets</h2>
+      <p>Each dot is one local minimum, placed by its side length. Most of them share one structure, the <i>mirrored V</i>: a band of squares tilted about 28° along the left wall, a band tilted the opposite way (about 62°) along the bottom, and 64 to 70 squares parallel to the walls filling the rest. The two bands are close to mirror images of each other in the diagonal. The rows sort the minima by how many squares are tilted. Within the mirrored V that one number is the clearest dividing line: 42 and 43 tilted squares hold the deepest minima, and every step away from them costs depth.</p>
+      <p>The rows from 47 tilted squares up, and part of the rows for 44 to 46, belong to the second structure, the <i>turned V</i> (next section): <span id="f-tv">—</span> minima, the best at <span class="num" id="f-tvbest">—</span>.</p>
       <p>Hover or tap a dot to see its packing in the panel below; click to hold it.</p>
     </div>
     <div class="fig">
-      <canvas id="strip" height="250" aria-label="Side lengths of all certified minima below 11, one row per tilted count" tabindex="0"></canvas>
-      <div class="cap">One row per number of tilted squares (row labels at left). Dots further left are better. Within a row the vertical spread only keeps dots apart.</div>
+      <canvas id="strip" height="300" aria-label="Side lengths of all minima below 11, one row per tilted count" tabindex="0"></canvas>
+      <div class="cap">One row per number of tilted squares (row labels at left). Dots further left are better. Within a row the vertical spread only keeps dots apart. Filled dots: minima certified exactly. Open circles: minima verified numerically (see the notes at the end).</div>
     </div>
   </section>
 
   <section>
     <div class="col">
-      <div class="eyebrow">2 · A map of the minima</div>
+      <div class="eyebrow">2 · Two structures</div>
+      <h2>The same two walls, tilted the other way</h2>
+      <p>In the second structure, the <i>turned V</i>, the band along the bottom tilts the same way as the band along the left wall, about 25.6° for both, so that each band is a quarter turn of the other rather than its mirror image. The two bands meet in the lower left corner as before. Turned-V packings hold more tilted squares (44 to 51, against 40 to 46) and fewer squares parallel to the walls. Our searches found the first of them below 11 in late November, and in December they grew to <span id="f-tvisl">—</span> islands. None has come within 0.0011 of the record; the best ones flatten out at side 10.99797.</p>
+      <p>The two structures are far apart. In the similarity measure of the map below, the closest turned-V and mirrored-V minima are 0.21 apart, ten times the distance that links minima into one island (0.02); on the map they form separate continents. Click a packing to show it in the panel of the map section.</p>
+    </div>
+    <div class="fig">
+      <div class="gallery" id="gal1"></div>
+      <div class="cap">Colour shows tilt: <span class="sw" style="background:var(--chart-a)"></span>20–28°, <span class="sw" style="background:var(--chart-b)"></span>62–70° (the same tilt the other way), mixed in between; small tilts fade to the grey of squares parallel to the walls. Sides to 12 digits; store ids refer to the packing store of the <a href="https://github.com/evand/square-packing/tree/main/search/packer">search code</a>.</div>
+    </div>
+    <div class="col">
+      <h2>Inside the turned V</h2>
+      <p>Most turned-V minima differ in how a few squares fill the pockets where a band ends against the grid, and some of these changes leave the side exactly where it was: the side is set by the rigid part of the packing, and a pocket that carries no force can be filled in more than one way. Others reshape a band: one arm can split into two steps, or a band can take in squares from the grid, up to 51 tilted squares, the most of any packing we know below 11.</p>
+    </div>
+    <div class="fig">
+      <div class="gallery" id="gal2"></div>
+    </div>
+    <div class="col">
+      <h2>What the alternatives look like</h2>
+      <p>Every minimum below 11 that we know is one of the two V structures: two bands, one along each of two walls, meeting in a corner. Other layouts do exist just above 11. Some of the best ones we have keep the two bands apart: a short steep block in one corner and a wide shallow band, or two bands separated by squares parallel to the walls. None of these has been pushed below 11.</p>
+    </div>
+    <div class="fig">
+      <div class="gallery" id="gal3"></div>
+      <div class="cap">Packings above 11 are numerical local minima from our search, not certified, and not part of the census.</div>
+    </div>
+    <div class="col" id="board">
+      <p><b>A better packing exists.</b> Since mid-December 2026 the Kaggle squares-in-squares leaderboard has listed a side of 10.9945661 for n = 110, about 0.0022 below the best published packing (10.9967834). No packing or description has been published. Its side is below every minimum in our census, so it is none of the packings on this page; whether it is a V at all, we do not know.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="col">
+      <div class="eyebrow">3 · A map of the minima</div>
       <h2>Islands of similar layouts</h2>
       <p>Here the same minima are placed so that similar layouts sit close together. Similarity compares where the axis-parallel and the tilted squares sit, ignoring which square is which and the eight symmetries of the box. Positions within an island are meaningful; distances between islands only roughly so.</p>
-      <p>The minima form islands. An island usually keeps one count of axis-parallel squares, while the split between the two bands and the corner where they meet varies inside it: moving one square between the grid and a band is a small change. Hover a dot to ring every minimum with the same tilt counts; they are often spread over several islands. The two deep pockets are the record's island (43 tilted) and a second island, mostly 42 tilted, that also takes in the best 41-tilted minima.</p>
+      <p>The minima form islands. An island usually keeps one count of axis-parallel squares, while the split between the two bands and the corner where they meet varies inside it: moving one square between the grid and a band is a small change. Hover a dot to ring every minimum with the same tilt counts; they are often spread over several islands. The two deep pockets are the record's island (43 tilted) and a second island, mostly 42 tilted, that also takes in the best 41-tilted minima. The turned-V minima form a continent of their own, split into many small islands, most of them holding one or two minima.</p>
     </div>
     <div class="fig">
       <div class="controls">
         <span>dot colour</span>
         <button id="mside" class="on" aria-pressed="true">side</button>
         <button id="mtilt" aria-pressed="false">tilted count</button>
+        <button id="mstruct" aria-pressed="false">structure</button>
         <span>hover: preview · click: hold or release · Esc: release</span>
       </div>
       <div class="figrow wide">
@@ -107,16 +148,16 @@ html,body{height:auto}
           <div class="cap" id="cinfo"></div>
         </div>
       </div>
-      <div class="cap">Star: the record. Rings: thin = same tilt counts as the selected minimum; thick = under the pointer; red = held. Packings are drawn in the orientation that best matches their neighbours on the map, starting from the record.</div>
+      <div class="cap">Filled dots: certified; open circles: verified numerically. Star: the record. Rings: thin = same tilt counts as the selected minimum; thick = under the pointer; red = held. Packings are drawn in the orientation that best matches their neighbours on the map, starting from the record.</div>
     </div>
   </section>
 
   <section>
     <div class="col">
-      <div class="eyebrow">3 · Moving between minima</div>
+      <div class="eyebrow">4 · Moving between minima</div>
       <h2>To get from one minimum to the next, the box has to grow</h2>
       <p>Pick two minima. Match each square in one to a square in the other, so the total corner movement is as small as possible. Then look for the smallest box in which the squares can move from the first arrangement to the second without ever overlapping. That box size, minus the larger of the two sides, is the expansion the transition needs.</p>
-      <p>The animation runs a tour through <span id="nreps">—</span> representative minima, from most of the larger islands and several from each deep pocket, chosen to keep the expansions small. In each step the packing first spreads out to fill the larger box, then rearranges, then settles into the next minimum. The chart below the packing plots the side along the way: each dip is a local minimum, and each hump is the expansion needed to reach the next one.</p>
+      <p>The animation runs a tour through <span id="nreps">—</span> representative minima, from most of the larger islands and several from each deep pocket, chosen to keep the expansions small.<span id="detxt"></span> In each step the packing first spreads out to fill the larger box, then rearranges, then settles into the next minimum. The chart below the packing plots the side along the way: each dip is a local minimum, and each hump is the expansion needed to reach the next one.</p>
     </div>
     <div class="fig">
       <div class="controls">
@@ -133,13 +174,13 @@ html,body{height:auto}
         </div>
       </div>
       <canvas id="tprof" height="210" aria-label="Side length along the tour"></canvas>
-      <div class="cap">Side along the tour, on a square-root scale above the record so the depths of the minima show. Dots: the minima. Dashed line: side 11. The top of each hump is our upper bound on the box that step needs; a cleverer path might need less. Click the chart to jump to a step.</div>
+      <div class="cap">Side along the tour, on a square-root scale above the record so the depths of the minima show. The curve is the box side frame by frame; dots: the minima (each leg starts at one, and ends at the next); humps: the box each step needs. Shaded: the turned-V loop. Red dashed lines: cuts, where the animation jumps between the two structures because no connecting path was found (no side is drawn there). Grey dashed line: side 11. The top of each hump is our upper bound on the box that step needs; a cleverer path might need less. Click the chart to jump to a step.</div>
     </div>
   </section>
 
   <section>
     <div class="col">
-      <div class="eyebrow">4 · Settling</div>
+      <div class="eyebrow">5 · Settling</div>
       <h2>A small shake finds its way back; a slightly bigger one does not</h2>
       <p>Both runs start from the packing with side 10.996793 (the record before September 27). The box is loosened by 3 %, every square is nudged by a random amount, and a local optimizer squeezes the box down again while keeping the squares apart. On the left the nudges have standard deviation 0.01 in position and 0.2° in angle; on the right 0.03 and 0.6°.</p>
       <p>In two of our four small-shake runs, including the one on the left, the squeeze lands in a <i>better</i> minimum than the start: Couzo's packing, side 10.996783. The other two jam just above 11. With three times the shake, all four runs end at 11 or above; two end at exactly 11, which is what a full row of 11 squares parallel to the walls forces.</p>
@@ -165,7 +206,7 @@ html,body{height:auto}
 
   <section>
     <div class="col">
-      <div class="eyebrow">5 · Why each one is stuck</div>
+      <div class="eyebrow">6 · Why each one is stuck</div>
       <h2>Every contact pushes, and the pushes balance</h2>
       <p>To shrink the box, the walls must move in. A packing is stuck when the contacts can carry that inward push: there are positive contact forces, one for each touching pair or square-and-wall, that exactly balance a unit inward force on the walls. Then any small motion that keeps the squares apart costs side length, to first order or (where the first-order test is flat) to second order. The exact solver checks this at an 80-digit point and also writes an exact rational certificate for the side.</p>
       <p>Stuck does not mean frozen. Some squares carry no force (rattlers), and in most minima some groups of squares can slide together without changing the side. Those are the <i>flat motions</i>; the record has <span id="f-flat">—</span> squares involved in them. They never lead anywhere lower.</p>
@@ -186,11 +227,11 @@ html,body{height:auto}
   <section class="col">
     <div class="eyebrow">How this was computed</div>
     <ul class="notes" id="notes">
-      <li><b>Census.</b> Basin-exploration runs of our packer, started from the known record funnel and, in the latest round, from minima far from the best ones; every candidate below 11 is solved exactly. A minimum counts when it has a valid rational certificate and the solver's first- and second-order tests pass. A further 11 minima pass the first-order test, but each has a direction of negative curvature that contacts block only to first order, so the second-order test is inconclusive; they are left out until it can be settled. (Until October 15 a solver bug left 45 more minima in this group: contacts carrying very small forces, around 10<sup>−9</sup>, were taken as force-free. Fixed, they pass.) Snapshot: <span id="snap" class="mono">—</span>.</li>
-      <li><b>Distinct.</b> Two minima are different when their exact sides differ. Sides that agree to nine digits still belong to visibly different packings here.</li>
-      <li><b>Map.</b> Each packing becomes two blurred 24 × 24 images of square centres (axis-parallel and tilted), compared by the summed absolute difference, minimised over the 8 symmetries of the box. This agrees closely with the corner-movement distance (rank correlation 0.93 on 11,175 pairs) at a fraction of the cost. The map is a UMAP layout of that distance (raised to the power 0.5; 250 neighbours, min_dist 1, spread 2). Islands: groups linked by distances below 0.02.</li>
-      <li><b>Expansion.</b> For each pair: spread the first packing to fill a box of side s, follow the straight-line morph to the second with small feasible steps (linear programs that keep every pair of squares apart), and bisect on s. Our walk is not mirror-symmetric, so tour steps were also tried with both packings reflected in the diagonal, keeping the smaller box. The result is an upper bound on the expansion needed, for this family of paths. Six candidate stops that no walk reached cheaply were left out of the tour.</li>
-      <li><b>Not covered.</b> The census only covers what our search reaches. Searches started far from the record found their way back to it within an hour, which points to a single funnel, but a different structure below 11, or a better minimum with a very small basin, is not ruled out.</li>
+      <li><b>Census.</b> Basin-exploration runs of our packer, started from the known record funnel and, in later rounds, from minima far from the best ones and from new constructions; every candidate below 11 from the first rounds (to October) is solved exactly. Such a minimum counts as <i>certified</i> when it has a valid rational certificate and the solver's first- and second-order tests pass. A further 11 minima pass the first-order test, but each has a direction of negative curvature that contacts block only to first order, so the second-order test is inconclusive; they are left out until it can be settled. (Until October 15 a solver bug left 45 more minima in this group: contacts carrying very small forces, around 10<sup>−9</sup>, were taken as force-free. Fixed, they pass.) The minima found from late November on (<span id="f-numer">—</span>, all turned-V minima among them) are <i>verified numerically</i>: a deterministic local polish, run again from the result, returns it unchanged, with no overlap; they have not been through the exact solver, and their flat motions are not computed. Snapshot: <span id="snap" class="mono">—</span>.</li>
+      <li><b>Distinct.</b> Two certified minima are different when their exact sides differ. Sides that agree to nine digits still belong to visibly different packings here. A numerically verified minimum is new when no minimum in the census has its side within 10<sup>−8</sup> and the same arrangement (no more than three square centres moved by over 0.1, under the best of the 8 symmetries of the box). With that rule, packings that differ only in a pocket carrying no force (Section 2) count once. A looser count over every packing below 11 in our store, without the census's selection, gives 2,094 distinct numerical minima in 88 islands, all of them mirrored or turned V.</li>
+      <li><b>Map.</b> Each packing becomes two blurred 24 × 24 images of square centres (axis-parallel and tilted), compared by the summed absolute difference, minimised over the 8 symmetries of the box. This agrees closely with the corner-movement distance (rank correlation 0.93 on 11,175 pairs) at a fraction of the cost. The map is a UMAP layout of that distance (raised to the power 0.5; 250 neighbours, min_dist 1, spread 2). Islands: groups linked by distances below 0.02. The layout is recomputed for each snapshot (seed picked by how evenly the map fills its square), so positions are not comparable between snapshots.</li>
+      <li><b>Expansion.</b> For each pair: spread the first packing to fill a box of side s, follow the straight-line morph to the second with small feasible steps (linear programs that keep every pair of squares apart), and bisect on s. Our walk is not mirror-symmetric, so tour steps were also tried with both packings reflected in the diagonal, keeping the smaller box. The result is an upper bound on the expansion needed, for this family of paths. Six candidate stops that no walk reached cheaply were left out of the tour. The turned-V loop (December) uses the same walk: its 14 stops are the best minimum of each turned-V island with at least five minima plus the turned-V packings of Section 2. Of their 91 pairs, 36 connect (both diagonal frames tried); one stop is a cut point of that graph, so the loop is a closed walk that visits it three times. Bridges to the main tour were tried from the mirrored-V tour stop nearest the turned-V minima in the map's distance to 6 turned-V stops: 5 with expansions up to 0.32, 3 (in both frames) up to 1.28; none connected.</li>
+      <li><b>Not covered.</b> The census only covers what our search reaches. Searches started far from the record found their way back to it within an hour, which pointed to a single funnel; the turned V, found later by searches built to try other layouts, shows that a second structure was there all along, and the smaller side reported on the leaderboard (Section 2) shows that the census is missing at least one better packing.</li>
       <li>Code: <a href="https://github.com/evand/square-packing/tree/main/search/packer/landscape"><span class="mono">search/packer/landscape/</span></a> and <a href="https://github.com/evand/square-packing/blob/main/search/exact/exactsolve.py"><span class="mono">search/exact/exactsolve.py</span></a>.</li>
     </ul>
   </section>
@@ -210,7 +251,9 @@ function hexrgb(h){ h = h.replace('#',''); if (h.length===3) h=h.split('').map(c
 function mix(h1,h2,t){ const a=hexrgb(h1), b=hexrgb(h2); return `rgb(${a.map((v,i)=>Math.round(v+(b[i]-v)*t)).join(',')})`; }
 // tilt colour: axis-parallel = neutral fill; tilted: chart-a (~28 deg) to chart-b (~62 deg), 45 deg in between
 function tiltColor(deg){ let a = ((deg % 90) + 90) % 90; if (a < 1.5 || a > 88.5) return C.fill;
-  const t = Math.min(1, Math.max(0, (a - 20) / 50)); return mix(C.a, C.b, t); }
+  if (a < 20) return mix(C.fill, C.a, (a - 1.5) / 18.5);      // small tilts fade towards the axis-parallel fill
+  if (a > 70) return mix(C.b, C.fill, (a - 70) / 18.5);
+  const t = (a - 20) / 50; return mix(C.a, C.b, t); }
 
 function dec(arr){ const out=[]; for (let i=0;i<arr.length;i+=3) out.push([arr[i]/1e4, arr[i+1]/1e4, arr[i+2]/100]); return out; }
 
@@ -254,7 +297,7 @@ function drawPacking(cv, sq, side, opt={}){
 
 // ---------------------------------------------------------------------------------------------------- data
 let D = null;
-fetch('data/landscape110.json?v=2026-10-11').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => { D = d; init(); })
+fetch('data/landscape110.json?v=2026-12-19').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => { D = d; init(); })
   .catch(e => { const el = $('loaderr'); el.hidden = false; el.textContent = 'The data file did not load (' + e.message + '). Reload the page to try again.'; });
 
 function lerpF(F, x){ const i = Math.max(0, Math.min(F.length-1, Math.floor(x))), j = Math.min(F.length-1, i+1), t = Math.min(1, Math.max(0, x - i));
@@ -265,15 +308,20 @@ function fmt(x, k=6){ return (+x).toFixed(k); }
 // ---------------------------------------------------------------------------------------------------- colour ramps
 // Validated (dataviz validate_palette.js --ordinal, site surfaces #FBFCFA / #151C20): single hue, monotone lightness,
 // adjacent steps >= 0.06 in L, light end >= 2:1 against the surface.
-const GOLD_LIGHT = ['#CDA261','#B88742','#A3722E','#8E5F21','#784E16','#633E0E','#4E2F08'];   // 40 .. 46 tilted
-const GOLD_DARK  = ['#805816','#976A22','#AE7F33','#C3964B','#D6AE68','#E6C68A','#F3DCAE'];   // 40 .. 46 tilted
+const GOLD_LIGHT = ['#CDA261','#B88742','#A3722E','#8E5F21','#784E16','#633E0E','#4E2F08'];   // 40 .. 51 tilted (interpolated)
+const GOLD_DARK  = ['#805816','#976A22','#AE7F33','#C3964B','#D6AE68','#E6C68A','#F3DCAE'];   // 40 .. 51 tilted (interpolated)
 const TEAL_LIGHT = ['#0A4F63','#12627A','#257790','#3E8EA6','#5EA6B9','#7FBCCB'];             // record .. 11
 const TEAL_DARK  = ['#A6E3EF','#7FCFE0','#5CB8CD','#3FA0B8','#2A88A1','#1C718A'];             // record .. 11
 const isDark = () => { const [r,g,b] = hexrgb(C.paper); return (r + g + b) / 3 < 128; };
 function ramp(stops, t){ t = Math.min(1, Math.max(0, t)) * (stops.length - 1); const i = Math.min(stops.length - 2, Math.floor(t)); return mix(stops[i], stops[i+1], t - i); }
 let REC = 0;
 const sideCol = s => ramp(isDark() ? TEAL_DARK : TEAL_LIGHT, (s - REC) / (11 - REC));
-const tiltCol = c => { const g = isDark() ? GOLD_DARK : GOLD_LIGHT; return g[Math.max(0, Math.min(g.length - 1, c - 40))]; };
+const tiltCol = c => ramp(isDark() ? GOLD_DARK : GOLD_LIGHT, (c - 40) / 11);
+// dot: filled = certified exactly, open circle = verified numerically
+function dot(ctx, x, y, r, col, cert, dpr){ ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
+  if (cert){ ctx.fillStyle = col; ctx.fill(); ctx.lineWidth = .6*dpr; ctx.strokeStyle = C.surface; ctx.stroke(); }
+  else { ctx.fillStyle = C.surface; ctx.fill(); ctx.lineWidth = 1.5*dpr; ctx.strokeStyle = col; ctx.stroke(); } }
+const isTV = r => r.counts[1] === 0;
 const monoFont = px => `${px}px "IBM Plex Mono", ui-monospace, monospace`;
 const dprOf = () => Math.min(2, window.devicePixelRatio || 1);
 
@@ -290,16 +338,25 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && SEL.held >
 function init(){
   const cen = D.census; const S = cen.map(r => +r.S);
   REC = Math.min(...S); BEST = S.indexOf(REC);
-  $('f-count').textContent = cen.length; $('f-n').textContent = cen.length;
+  const nf = x => x.toLocaleString('en-US');
+  $('f-count').textContent = nf(cen.length); $('f-n').textContent = nf(cen.length);
+  const ncert = cen.filter(r => r.cert).length; $('f-cert').textContent = nf(ncert); $('f-numer').textContent = nf(cen.length - ncert);
+  $('f-isl').textContent = new Set(cen.map(r => r.island)).size;
+  const tv = cen.filter(isTV); $('f-tv').textContent = tv.length; $('f-tvisl').textContent = new Set(tv.map(r => r.island)).size;
+  if (tv.length) $('f-tvbest').textContent = Math.min(...tv.map(r => +r.S)).toFixed(7);
+  if (D.detour){ const nd = new Set(D.legs.slice(D.detour.first, D.detour.first + D.detour.n).map(l => l.j).filter(j => j !== D.detour.bridge)).size;
+    $('detxt').innerHTML = D.detour.bridge != null
+      ? ` A detour (shaded in the chart) leaves the tour at one mirrored-V minimum, runs through ${nd} turned-V minima and comes back.`
+      : ` Early on, after a few steps from the record, the animation jumps (a cut, marked in red in the chart) to a second loop through ${nd} turned-V minima (shaded), then jumps back. It passes the minimum with side 10.9985783 three times: that is the only stop our walk connects both to the best turned-V minima and to the pair with equal sides of Section 2. The two loops are not joined. For the 6 pairs of a mirrored-V and a turned-V minimum we tried, our walk found no path, for 3 of them even in a box 1.28 larger than the minima; the walk follows the straight line between matched squares, which suits small rearrangements, not turning a band into its mirror image, so this does not measure the true barrier between the two structures.`; }
   $('f-spread').textContent = (Math.max(...S) - REC).toFixed(4);
   $('f-best').textContent = REC.toFixed(6);
   const legs = D.legs.filter(l => l.ok);
-  $('nreps').textContent = new Set(legs.map(l => l.i)).size;
+  $('nreps').textContent = new Set(legs.filter(l => !l.detour).map(l => l.i)).size;
   const ex = legs.map(l => l.s - Math.max(+D.stops[l.i].S, +D.stops[l.j].S)).sort((a,b) => a - b);
   if (ex.length) $('f-bar').textContent = '+' + ex[Math.floor(ex.length/2)].toFixed(3);
   if (D.forces.length) $('f-flat').textContent = D.forces[0].flat.length;
-  $('snap').textContent = `${D.snapshot.minima} certified minima, store ${D.snapshot.store_sha}`;
-  initStrip(); initMap(); initPanel(); initTour(); initSettle(); initForces();
+  $('snap').textContent = `${nf(D.snapshot.minima)} minima (${nf(ncert)} certified), ${D.snapshot.date || 'store ' + D.snapshot.store_sha}`;
+  initStrip(); initMap(); initPanel(); initGallery(); initTour(); initSettle(); initForces();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { C = css(); redrawAll(); });
   new MutationObserver(() => { C = css(); redrawAll(); }).observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(redrawAll, 120); });
@@ -321,7 +378,7 @@ function initStrip(){
   const counts = [...new Set(cen.map(r => r.tilted))].sort((a,b) => a - b);
   let pts = [];
   function draw(){
-    const dpr = dprOf(), W = Math.round(cv.getBoundingClientRect().width * dpr), H = Math.round(250 * dpr);
+    const dpr = dprOf(), W = Math.round(cv.getBoundingClientRect().width * dpr), H = Math.round(300 * dpr);
     cv.width = W; cv.height = H; const ctx = cv.getContext('2d');
     ctx.fillStyle = C.surface; ctx.fillRect(0, 0, W, H);
     const L = 74*dpr, R = W - 16*dpr, top = 8*dpr, bot = H - 30*dpr, rowH = (bot - top) / counts.length;
@@ -334,8 +391,7 @@ function initStrip(){
     pts = cen.map((r, i) => { const k = counts.indexOf(r.tilted), j = (((i * 2654435761) >>> 0) % 1000) / 1000;
       return [X(+r.S), top + (k + 0.15 + 0.7 * j) * rowH]; });
     const order = S.map((_, i) => i).sort((a, b) => S[b] - S[a]);
-    for (const i of order){ const [x, y] = pts[i]; ctx.beginPath(); ctx.arc(x, y, 3*dpr, 0, 7); ctx.fillStyle = tiltCol(cen[i].tilted); ctx.fill();
-      ctx.lineWidth = .6*dpr; ctx.strokeStyle = C.surface; ctx.stroke(); }
+    for (const i of order){ const [x, y] = pts[i]; dot(ctx, x, y, 3*dpr, tiltCol(cen[i].tilted), cen[i].cert, dpr); }
     star(ctx, pts[BEST][0], pts[BEST][1], 8*dpr);
     if (SEL.hover >= 0) ring(ctx, ...pts[SEL.hover], 7*dpr, C.ink, 1.6*dpr);
     if (SEL.held >= 0) ring(ctx, ...pts[SEL.held], 8*dpr, C.red, 2*dpr);
@@ -359,6 +415,8 @@ function initMap(){
     if (MAPMODE === 'side'){
       const stops = (isDark() ? TEAL_DARK : TEAL_LIGHT);
       lg.innerHTML = `<span>side</span><span class="num">${REC.toFixed(7)}</span><i style="display:inline-block;width:160px;height:11px;border:1px solid ${C.rule};background:linear-gradient(90deg,${stops.join(',')})"></i><span class="num">11.0000000</span>`;
+    } else if (MAPMODE === 'struct'){
+      lg.innerHTML = `<span><i class="sw" style="background:${C.b}"></i>mirrored V</span><span><i class="sw" style="background:${C.a}"></i>turned V</span>`;
     } else {
       const cs = [...new Set(cen.map(r => r.tilted))].sort((a,b) => a - b);
       lg.innerHTML = '<span>tilted squares</span>' + cs.map(c => `<span><i class="sw" style="background:${tiltCol(c)}"></i>${c}</span>`).join('');
@@ -372,9 +430,7 @@ function initMap(){
     pts = cen.map(r => [pad + r.xy[0] * sc, pad + (1 - r.xy[1]) * sc]);
     const act = selActive(), fam = act >= 0 ? key(cen[act]) : null, r0 = 3.2*dpr;
     const order = S.map((_, i) => i).sort((a, b) => S[b] - S[a]);
-    for (const i of order){ const [x, y] = pts[i]; ctx.beginPath(); ctx.arc(x, y, r0, 0, 7);
-      ctx.fillStyle = MAPMODE === 'side' ? sideCol(S[i]) : tiltCol(cen[i].tilted); ctx.fill();
-      ctx.lineWidth = .6*dpr; ctx.strokeStyle = C.surface; ctx.stroke(); }
+    for (const i of order){ const [x, y] = pts[i]; dot(ctx, x, y, r0, MAPMODE === 'side' ? sideCol(S[i]) : MAPMODE === 'struct' ? (isTV(cen[i]) ? C.a : C.b) : tiltCol(cen[i].tilted), cen[i].cert, dpr); }
     if (fam) for (let i = 0; i < cen.length; i++) if (key(cen[i]) === fam) ring(ctx, ...pts[i], r0 + 2.2*dpr, C.ink, 1*dpr);
     star(ctx, pts[BEST][0], pts[BEST][1], 9*dpr);
     if (SEL.hover >= 0) ring(ctx, ...pts[SEL.hover], r0 + 5*dpr, C.ink, 2*dpr);
@@ -384,8 +440,8 @@ function initMap(){
   cv.addEventListener('pointermove', ev => setHover(nearest(pts, cv, ev, 14)));
   cv.addEventListener('pointerleave', () => setHover(-1));
   cv.addEventListener('click', ev => toggleHold(nearest(pts, cv, ev, 14)));
-  const setMode = m => { MAPMODE = m; for (const [id, v] of [['mside','side'],['mtilt','tilt']]){ const b = $(id); b.classList.toggle('on', m === v); b.setAttribute('aria-pressed', m === v); } draw(); };
-  $('mside').onclick = () => setMode('side'); $('mtilt').onclick = () => setMode('tilt');
+  const setMode = m => { MAPMODE = m; for (const [id, v] of [['mside','side'],['mtilt','tilt'],['mstruct','struct']]){ const b = $(id); b.classList.toggle('on', m === v); b.setAttribute('aria-pressed', m === v); } draw(); };
+  $('mside').onclick = () => setMode('side'); $('mtilt').onclick = () => setMode('tilt'); $('mstruct').onclick = () => setMode('struct');
   SEL.fns.push(draw); redraws.push(draw); draw();
 }
 
@@ -400,18 +456,53 @@ function initPanel(){
     const state = SEL.held >= 0 ? 'held: click it again or press Esc to release' : (SEL.hover >= 0 ? 'click to hold' : 'showing the record; hover a dot');
     $('cinfo').innerHTML = `<b>side ${r.S}</b>${i === BEST ? ' (the record)' : ''}<br>` +
       `${i === BEST ? '' : `${(S[i] - REC).toExponential(2)} above the record · `}rank ${rankOf[i]} of ${cen.length}<br><br>` +
-      `<b>${r.tilted} tilted</b>: ${b1} and ${b2} in the two bands, ${j} near the corner where they meet${o ? `, ${o} other` : ''}; ${ax} parallel to the walls. ` +
+      (isTV(r) ? `<b>turned V, ${r.tilted} tilted</b>: ${b1} in the two bands, all tilted the same way${j ? `, ${j} near the corner` : ''}${o ? `, ${o} other` : ''}; ${ax} parallel to the walls. `
+               : `<b>mirrored V, ${r.tilted} tilted</b>: ${b1} and ${b2} in the two bands, ${j} near the corner where they meet${o ? `, ${o} other` : ''}; ${ax} parallel to the walls. `) +
       `${famN[r.counts.join('/')] - 1} other minima share these counts (ringed on the map).<br>` +
-      `flat motions: ${r.flat}${stopSet.has(i) ? ' · a stop on the tour below' : ''}<br><br>` +
-      `Colour shows tilt: <span style="color:${C.a}">■</span> about 28°, <span style="color:${C.b}">■</span> about 62°, grey parallel to the walls.<br><i>${state}</i>`;
+      (r.cert ? `certified exactly · flat motions: ${r.flat}` : 'verified numerically (flat motions not computed)') + `${stopSet.has(i) ? ' · a stop on the tour below' : ''}<br><br>` +
+      `Colour shows tilt: <span style="color:${C.a}">■</span> about 26–28°, <span style="color:${C.b}">■</span> about 62°, grey parallel to the walls.<br><i>${state}</i>`;
   }
   SEL.fns.push(show); redraws.push(show); show();
+}
+
+// ---------------------------------------------------------------------------------------------------- examples (section 2)
+const GAL = {
+  gal1: [['record', 'Mirrored V: the record (Couzo). Left band about 28°, bottom band about 62°.'],
+         ['turned', 'Turned V: the best we know. Both bands about 25.6°, tilted the same way.']],
+  gal2: [['twin_a', 'One side, two packings (a): the best turned V again. 48 tilted.'],
+         ['twin_b', '(b): the same side to 12 digits. Where the bands meet, two tilted squares are replaced by squares parallel to the walls. 46 tilted.'],
+         ['eq_a', 'Another pair with one side, in two different islands (a): two squares next to the corner block sit tilted by a few degrees. 47 tilted.'],
+         ['eq_b', '(b): the same side to 12 digits. Those two squares stand parallel to the walls, and one more square joins the bands. 46 tilted.'],
+         ['step', 'One band split into two offset steps.'],
+         ['spur', '51 tilted squares, the most of any packing below 11 we know: the block where the bands meet grows to 9 × 5 squares.']],
+  gal3: [['alt_split', 'A block of 13 squares tilted about 34° in one corner, and a wide band of 35 tilted about 18° the other way that does not reach the corner.'],
+         ['alt_bridge', 'A band of 28 tilted about 22° and a short band of 12 tilted the other way, kept apart by squares parallel to the walls.'],
+         ['alt_single', 'Two blocks tilted the same way, about 22°, linked by a short chain of squares tilted about 30°.']],
+};
+function initGallery(){
+  const E = D.examples || {}, cen = D.census;
+  const draws = [];
+  for (const [id, items] of Object.entries(GAL)){
+    const host = $(id); if (!host) continue;
+    for (const [k, txt] of items){ const e = E[k]; if (!e) continue;
+      const fig = document.createElement('figure'), cv = document.createElement('canvas'), cap = document.createElement('figcaption');
+      cv.className = 'sqview'; cv.width = 400; cv.height = 400; cv.setAttribute('aria-label', txt);
+      const [l1, l2, ax, j, o] = e.counts, tilted = 110 - ax;
+      cap.innerHTML = `<b>${(+e.S).toFixed(+e.S > 11 ? 6 : 12)}</b>${e.store_id ? ` · store id ${e.store_id}` : ''}${e.cert ? ' · certified' : ''}<br>${txt}`;
+      fig.append(cv, cap); host.append(fig);
+      if (e.census_index != null){ fig.classList.add('click'); fig.title = 'click: hold this minimum in the map panel';
+        cv.addEventListener('click', () => { SEL.held = e.census_index; selChanged(); $('map').scrollIntoView({behavior: reduce ? 'auto' : 'smooth', block: 'center'}); }); }
+      draws.push(() => drawPacking(cv, dec(e.sq), +e.S, {ref: 11}));
+    }
+  }
+  const draw = () => draws.forEach(f => f()); redraws.push(draw); draw();
 }
 
 // ---------------------------------------------------------------------------------------------------- 3 tour
 function initTour(){
   const legs = D.legs.filter(l => l.ok && l.frames.length), ST = D.stops;
   const T = []; legs.forEach((l,k) => l.frames.forEach((f,q) => T.push({s:f[0], sq:dec(f[1]), leg:k, q, n:l.frames.length})));
+  const CUT = new Set(legs.map((l,k) => k).filter(k => k < legs.length - 1 && legs[k].j !== legs[k+1].i));   // jumps between unconnected loops
   const view = Math.max(...T.map(f => f.s));
   let pos = 0, playing = false, last = 0;
   const speed = () => +$('tspeed').value;
@@ -422,14 +513,15 @@ function initTour(){
     drawPacking($('tview'), f.sq, f.s, {view, ref: 11});
     const a = ST[l.i], b = ST[l.j], exc = l.s - Math.max(+a.S, +b.S);
     $('tread').innerHTML = `<div><span>side </span><b>${f.s.toFixed(5)}</b></div><div><span>step </span><b>${f.leg+1} / ${legs.length}</b></div>`;
-    $('tinfo').innerHTML = `from <b>${(+a.S).toFixed(9)}</b> (${a.tilted} tilted)<br>to&nbsp;&nbsp; <b>${(+b.S).toFixed(9)}</b> (${b.tilted} tilted)<br>` +
-      `box needed: <b>${l.s.toFixed(4)}</b> (expansion <b>+${exc.toFixed(4)}</b>)<br><br>For scale: the two sides differ by ${Math.abs(+a.S - +b.S).toFixed(5)}. Dashed outline: side 11.`;
+    const kind = st => isTV(D.census[st.census_index]) ? 'turned V' : 'mirrored V';
+    $('tinfo').innerHTML = `from <b>${(+a.S).toFixed(9)}</b> (${kind(a)}, ${a.tilted} tilted)<br>to&nbsp;&nbsp; <b>${(+b.S).toFixed(9)}</b> (${kind(b)}, ${b.tilted} tilted)<br>` +
+      `box needed: <b>${l.s.toFixed(4)}</b> (expansion <b>+${exc.toFixed(4)}</b>)${l.detour ? '<br>on the turned-V loop' : ''}${f0.leg > 0 && CUT.has(f0.leg - 1) ? '<br><b>after a cut</b>: the animation jumps here; we found no path from the previous minimum' : ''}<br><br>For scale: the two sides differ by ${Math.abs(+a.S - +b.S).toFixed(5)}. Dashed outline: side 11.`;
     drawProfile();
   }
   function drawProfile(){
     const cv = $('tprof'), dpr = dprOf(), W = Math.round(cv.getBoundingClientRect().width*dpr), H = Math.round(210*dpr);
     cv.width = W; cv.height = H; const ctx = cv.getContext('2d'); ctx.fillStyle = C.surface; ctx.fillRect(0,0,W,H);
-    const L = 84*dpr, R = W - 10*dpr, top = 10*dpr, bot = H - 14*dpr;
+    const L = 84*dpr, R = W - 10*dpr, top = 10*dpr, bot = H - 18*dpr;
     const hi = Math.max(...T.map(f => f.s)) + 0.002, lo = REC;
     const X = i => L + i/(T.length-1)*(R-L), Y = s => bot - Math.sqrt(Math.max(0, s - lo) / (hi - lo)) * (bot - top);
     ctx.font = monoFont(10.5*dpr); ctx.fillStyle = C.muted; ctx.strokeStyle = C.rule; ctx.textAlign = 'right';
@@ -438,10 +530,20 @@ function initTour(){
       const y = Y(s); if (lastY - y < 12*dpr) continue; lastY = y;
       ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(R, y); ctx.stroke();
       ctx.fillText(s === REC ? REC.toFixed(7) : s < 11 ? s.toFixed(3) : s.toFixed(3).replace(/0+$/, '').replace(/\.$/, '.0'), L - 6*dpr, y + 3.5*dpr); }
+    if (D.detour){ const lk = legs.map(l => !!l.detour); const xs = T.map((f,i) => lk[f.leg] ? X(i) : null).filter(v => v !== null);
+      if (xs.length){ ctx.fillStyle = C.gold; ctx.globalAlpha = .13; ctx.fillRect(Math.min(...xs), top, Math.max(...xs) - Math.min(...xs), bot - top); ctx.globalAlpha = 1;
+        ctx.fillStyle = C.muted; ctx.textAlign = 'left'; ctx.fillText('turned V', Math.min(...xs) + 4*dpr, top + 11*dpr); } }
     ctx.strokeStyle = C.muted; ctx.setLineDash([4*dpr,4*dpr]); ctx.beginPath(); ctx.moveTo(L,Y(11)); ctx.lineTo(R,Y(11)); ctx.stroke(); ctx.setLineDash([]);
-    ctx.beginPath(); T.forEach((f,i) => i ? ctx.lineTo(X(i),Y(f.s)) : ctx.moveTo(X(i),Y(f.s)));
-    ctx.lineTo(X(T.length-1), bot); ctx.lineTo(X(0), bot); ctx.closePath(); ctx.fillStyle = C.accent; ctx.globalAlpha = .12; ctx.fill(); ctx.globalAlpha = 1;
-    ctx.beginPath(); T.forEach((f,i) => i ? ctx.lineTo(X(i),Y(f.s)) : ctx.moveTo(X(i),Y(f.s))); ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5*dpr; ctx.stroke();
+    // one polyline per run of joined legs: no line across a cut (a leg ending where the next one does not start)
+    const runs = []; T.forEach((f,i) => { if (!i || (f.leg !== T[i-1].leg && CUT.has(T[i-1].leg))) runs.push([]); runs[runs.length-1].push(i); });
+    for (const r of runs){
+      ctx.beginPath(); r.forEach((i,k) => k ? ctx.lineTo(X(i),Y(T[i].s)) : ctx.moveTo(X(i),Y(T[i].s)));
+      ctx.lineTo(X(r[r.length-1]), bot); ctx.lineTo(X(r[0]), bot); ctx.closePath(); ctx.fillStyle = C.accent; ctx.globalAlpha = .12; ctx.fill(); ctx.globalAlpha = 1;
+      ctx.beginPath(); r.forEach((i,k) => k ? ctx.lineTo(X(i),Y(T[i].s)) : ctx.moveTo(X(i),Y(T[i].s))); ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5*dpr; ctx.stroke(); }
+    ctx.font = monoFont(10*dpr);
+    runs.slice(1).forEach(r => { const x = (X(r[0]) + X(r[0]-1)) / 2; ctx.strokeStyle = C.red; ctx.lineWidth = 1.5*dpr; ctx.setLineDash([3*dpr,3*dpr]);
+      ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bot); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = C.red; ctx.textAlign = 'center'; ctx.fillText('cut: no path', x, bot + 11*dpr); });
     ctx.fillStyle = C.ink; T.forEach((f,i) => { if (f.q === 0){ ctx.beginPath(); ctx.arc(X(i), Y(f.s), 2.6*dpr, 0, 7); ctx.fill(); } });
     const i = Math.floor(pos); ctx.strokeStyle = C.gold; ctx.lineWidth = 1.5*dpr; ctx.beginPath(); ctx.moveTo(X(i), top); ctx.lineTo(X(i), bot); ctx.stroke();
   }

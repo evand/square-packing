@@ -3,6 +3,10 @@
 weak / unresolved left out until re-certified), junction-aware role counts, all-pairs fingerprint distance.
 
   python3 landscape/mapdata.py [--out runs/landscape110/map]      (run from packer/; ~15 s)
+  python3 landscape/mapdata.py --out runs/landscape110/v3/map --extra runs/landscape110/v3/extra.json   (census v3, 12-19)
+
+--extra: further minima that are not exactsolve-certified (numerically verified: a deterministic polish returns them
+unchanged), JSON list of {S, sq (x, y, theta deg), s_coords, store_id}; written with cls 'numerical'.
 
 Writes minima.json (key, S, family, display orientation g = (transpose, flip y, flip x) applied to the stored
 packing, packing in 1e-4 / 1e-2 deg ints) and fpD.npy (n x n, pk.fingerprint distance)."""
@@ -74,12 +78,26 @@ def load(n=110, k=11, cls=('certified',)):
     return out
 
 
+def load_extra(path):
+    from pk.packing import Packing
+    out = []
+    for e in json.load(open(path)):
+        sq = np.asarray(e['sq'], float)
+        pen = Packing(float(e['s_coords']), sq).max_pen()
+        assert pen <= 1e-9, (e['S'], pen)
+        out.append(dict(key=None, S=e['S'], cls='numerical', pid=e.get('store_id'), s=float(e['s_coords']), sq=sq))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default=os.path.join(os.path.dirname(HERE), 'runs/landscape110/map'))
+    ap.add_argument('--extra', help='JSON list of further (numerically verified) minima, see the docstring')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     M = load()
+    if a.extra:
+        M = sorted(M + load_extra(a.extra), key=lambda m: float(m['S']))
     n = len(M); t = time.time()
     I = np.stack([fp.image(m['s'], m['sq']) for m in M]).reshape(n, -1)
     SY = np.stack([fp.syms(fp.image(m['s'], m['sq'])).reshape(8, -1) for m in M])
@@ -91,10 +109,10 @@ def main():
     G = orient_tree(M, D, int(np.argmin([float(m['S']) for m in M])))
     for m, e in zip(M, G):
         m['sq'] = sym(m['sq'], m['s'], *e); m['g'] = e
-    json.dump([dict(key=m['key'], S=m['S'][:16], pid=m['pid'], fam=family(m['sq']), g=m['g'],
+    json.dump([dict(key=m['key'], S=m['S'][:16], pid=m['pid'], cls=m['cls'], fam=family(m['sq']), g=m['g'],
                     sq=[v for x, y, th in m['sq'] for v in (round(x * 1e4), round(y * 1e4), round(th * 100))])
                for m in M], open(f'{a.out}/minima.json', 'w'), separators=(',', ':'))
-    print(f'{n} certified minima, distances in {time.time() - t:.0f} s -> {a.out}')
+    print(f'{n} minima ({sum(m["cls"] == "certified" for m in M)} certified), distances in {time.time() - t:.0f} s -> {a.out}')
 
 
 if __name__ == '__main__':

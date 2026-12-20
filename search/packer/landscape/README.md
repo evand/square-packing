@@ -1,4 +1,35 @@
-# landscape (10-24: trimmed)
+# landscape: data for the s(110) landscape page (`site/www/landscape110.html`)
 
-Only the pieces the site build uses remain: `export.py` (+ `forces.py`, `maps.py`, `mapdata.py`, `render.py`), called by
-`../../../site/build.sh` and `site/tools/`.  The landscape study tools were deleted 10-24 (tag `pre-arch-2026-10`).
+Moved back from `archive/2026-11/landscape/` on 2026-12-19 for the page's census v3 refresh, with the tour tools
+restored from tag `pre-arch-2026-10` (`build.py`, `morph.py`, `layout.py`, `sweep_sep.py`, `tour2_prep.py`,
+`settle.py`; the study tools of October stay in that tag).  Run everything from `search/packer/` after
+`source activate.sh`; outputs go to `runs/landscape110/` (gitignored).
+
+| file | what |
+|---|---|
+| `mapdata.py` | census minima (store `minimum` table, certified, below 11; `--extra FILE`: further numerically verified minima), junction-aware role counts, all-pairs fingerprint distance, display orientation -> `MAP/minima.json`, `MAP/fpD.npy` |
+| `layout.py` | UMAP map layout (`./landscape/mapenv.sh python3 landscape/layout.py MAP`; nix python with umap-learn) -> `MAP/layout.json` |
+| `morph.py`, `build.py` | square matching, the feasible LP walk between two minima, barrier bisection, tour (v1 / v2; `build.py` uses `jobpool`) |
+| `tour3.py` | v3 detour through the turned-V minima (pool units via `pk.tasks.Executor`) |
+| `forces.py`, `settle.py` | contact-force figure; settling runs |
+| `export.py` | one JSON for the page: `site/www/data/landscape110.json` |
+| `maps.py`, `render.py`, `mock_template.html`, `tour2_prep.py`, `sweep_sep.py` | October map studies / tour v2 preparation (kept for the v2 build) |
+
+## v2 (2026-10-15, 1,076 certified minima)
+
+    python3 landscape/mapdata.py && ./landscape/mapenv.sh python3 landscape/layout.py && python3 landscape/export.py
+
+Tour v2 is `runs/landscape110/tour2/{reps,cycle}.json` (`tour2_prep.py`, `build.py barrier | cycle`).
+
+## v3 (2026-12-19, 1,294 minima: 1,086 certified + 208 numerically verified)
+
+    python3 landscape/mapdata.py --out runs/landscape110/v3/map --extra runs/landscape110/v3/extra.json
+    ./landscape/mapenv.sh python3 landscape/layout.py runs/landscape110/v3/map         # seed 1 of 0-4 (fill rule)
+    python3 landscape/tour3.py prep && python3 landscape/tour3.py barrier && python3 landscape/tour3.py cycle
+    python3 landscape/export.py --map runs/landscape110/v3/map --tour3
+
+`runs/landscape110/v3/extra.json` lists the minima found from late November on that have not been through the exact
+solver: side, full-precision coordinates (the deterministic polish's fixed point), store id where the store has a row.
+It is written from the census reference of the search tooling (not in this repo); the census rule is on the page
+("Distinct").  The v2 tour (50 legs) is kept unchanged; v3 inserts the detour where the v2 tour reaches the detour's
+bridge stop.  Examples for the page's Section 2: `export.py` `EXAMPLES`.
