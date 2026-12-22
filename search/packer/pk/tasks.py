@@ -32,9 +32,17 @@ over the limit and the outside load, up to `limit` running `now` units of their 
 runs over the limit until other units end, and every other unit still waits for running units (`now` ones included) +
 outside load < limit.  A `now` repeat campaign without pending units takes at most one such extra slot (more only
 within the limit).  `limit 0` holds `now` units too (a drained pool stays drained for timing runs).
-Priorities are named for why the work exists (12-17): `now` someone is waiting; `high` supports a live conversation;
-`normal` a planned experiment; `low` a reaction to something new; `fill` run-to-dry work, only when nothing else wants
-the slot.  Within a level the order is automatic.  Rows first stored by a `fill` unit carry the tag pool:fill, and get
+Priorities are named for why the work exists (12-17; reworded 12-22): `now` someone is waiting; `high` a short step in a
+live conversation (its answer is due within a few minutes); `normal` planned or bulk work, including a run a
+conversation asked for, once it is long enough to walk away from; `low` a reaction to something new; `fill` run-to-dry
+work, only when nothing else wants the slot.  These are guidelines: the aim is that several sessions share the pool
+well and nobody waits longer than needed, so use judgment and say so when a case is unusual.  Several scripts default
+to `high` (`pk.py try` among them): pass `--prio normal` for a sweep.
+Changing priority is rarely urgent.  The usual answer to "that should run lower" is to let it finish and launch the
+next one lower.  To move what is still queued, add to the campaign again at the new level (`add NAME --prio normal --
+true`; a repeat campaign: its `repeat` line with the new --prio); running units carry on, and a live tasks.Executor sets
+its own level again at its next submit.  No need to cancel unless someone asks for the slots back.
+Within a level the order is automatic.  Rows first stored by a `fill` unit carry the tag pool:fill, and get
 react follow-ups only when they are a store best (pk/react.py).
 Campaign caps (11-17): `--run N` = at most N running units of that campaign (default unlimited; the slots it leaves go
 to the next campaign); `--pending M` = at most M pending units: an `add` beyond it drops the oldest pending units (a
@@ -64,7 +72,8 @@ first runs it: the blocking `run` / `wait` (in the foreground), `wait --status` 
 (detached; a dispatcher from before 11-30 does not).  Queuing new units starts a new drain.  Units keep running when
 the caller exits or hands back: the hand-back is the `wait NAME --status` line.  Owner: --owner, else $PK_OWNER,
 else $CLAUDE_CODE_SESSION_ID (never inside a pool unit).  A campaign with an owner or a readout, work or a due
-readout left, and no live `run` / `wait` on it is flagged ORPHAN in `ls` (tasks.orphans() for other tools).
+readout left, and no live `run` / `wait` on it is flagged ORPHAN in `ls` (tasks.orphans() for other tools); a live
+script using tasks.Executor is not seen, so its campaign shows ORPHAN too: only a label, nothing is stopped.
 `cancel` keeps pending units as held (not run, not lost; `resume` or a new `add` queues them again); `--drop` deletes.
 Logs: runs/tasks/<campaign>/log (every unit, appended when it ends), u<id>.log (a failed unit's own output).
 Restart, drain (12-19).  `restart` sends the dispatcher SIGHUP: it ends its loop pass and exec's the current code in the

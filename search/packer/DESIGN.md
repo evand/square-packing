@@ -26,7 +26,7 @@ Three ways work runs; choose by shape, never by core count:
 
 | Work | How | Notes |
 |---|---|---|
-| Short, independent (10-60 s, a few minutes at most) | `pk/tasks.py add` / `repeat`, priority high, normal or low | No preemption: a slot frees about once a second under real units |
+| Short, independent (10-60 s, a few minutes at most) | `pk/tasks.py add` / `repeat`; priority high for a short step in a live conversation, normal for planned or bulk work, low for reactions | No preemption: a slot frees about once a second under real units |
 | A script keeping state between tries | ordinary process (`jobs.py start` for a log) with `tasks.Executor` | The script sleeps; each call is a unit; its memory is lost if it dies, saved results are not |
 | Long and unsplittable, renders, anything else | `jobs.py start`, or just run it | Counts as outside load; the pool makes room within about 30 s |
 
@@ -122,7 +122,7 @@ A new move is a lab stage plus `pk.py try`:
    imported automatically; or next to its family: `pk/fill.py`, `pk/moves.py`, `pk/schedules.py`, `pk/stages.py`).
    Declare every knob, return an info dict, draw randomness only from `rng`.  `python3 pk/tests/test_stages.py` covers it.
 2. `pk.py try 'new.stage | relax.round.15c.p5' --ns 791,853 --tries 8`: every arm and the control (`relax.round.15c.p5`
-   alone) on the same parents and seeds, every application a pool unit (prio high) and a move-log row
+   alone) on the same parents and seeds, every application a pool unit (prio high by default; `--prio normal` for a sweep) and a move-log row
    (`run = try:NAME`), children in the store with parent links; `pk.py try --report NAME` gives the paired reading.
    `--admit window` keeps score-neutral outputs too (within the window of the best at n), for moves that pay off later.
    `--hold` keeps follow-ups (`pk/react.py`) off this experiment's outputs.
