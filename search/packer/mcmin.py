@@ -277,7 +277,7 @@ def quench(s, sq, k, tmp, loosen=1.02, mu0='1e3'):
     from rigid import load as load_rad
     from slp2 import slp2
     from slp import save
-    from layout import full_lines
+    from layout import SCREEN_TILT, full_lines
     s1 = s * loosen
     P = [(min(max(x * loosen, H), s1 - H), min(max(y * loosen, H), s1 - H), t) for x, y, t in sq]
     p, q, r = (os.path.join(tmp, f) for f in ('p.txt', 'q.txt', 'r.txt'))
@@ -289,7 +289,7 @@ def quench(s, sq, k, tmp, loosen=1.02, mu0='1e3'):
     info = {}
     s3, sq3, _ = slp2(s2, sqr, R=1e-3, rmin=1e-8, budget=SLP_BUDGET, info=info)
     save(r, s3, sq3)
-    info['lines'] = full_lines(r, k)
+    info['lines'] = full_lines(r, k, tilt_max=SCREEN_TILT)
     return s3, [(x, y, math.degrees(t) % 90) for x, y, t in sq3], info
 
 

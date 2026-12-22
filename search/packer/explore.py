@@ -339,7 +339,7 @@ def work(job):
 def _work(job):
     s, sq, kind, seed, k, known_sides, same, smax, pol_above = job[:9]
     pextra = tuple(job[9]) if len(job) > 9 else ()
-    from layout import full_lines
+    from layout import SCREEN_TILT, full_lines
     rng = random.Random(seed)
     if kind == 'cross':                     # recombination (cross.py): best-fit K of P same-type archive parents
         import cross
@@ -447,7 +447,7 @@ def kick_retry(s, sq, rng, tmp, k, tries, sigma=1e-4, pextra=(), alm=True):
     MILP finds a descent).  A tiny kick + full re-quench breaks the stall (10-08: every such state near the 110 record went
     to a known minimum).  Up to `tries` kicked re-quenches from the current best; a strictly lower (by SAME_SIDE),
     line-free result replaces it.  Returns (s, sq, info)."""
-    from layout import full_lines
+    from layout import SCREEN_TILT, full_lines
     info = dict(tries=0, drops=0, drop=0.0)
     s0 = s
     for _ in range(tries):
@@ -461,7 +461,7 @@ def kick_retry(s, sq, rng, tmp, k, tries, sigma=1e-4, pextra=(), alm=True):
             info.setdefault('traj', []).append(s)
             continue
         p = os.path.join(tmp, 'kr.txt'); mcmin.write_deg(p, r[0], r[1])
-        if full_lines(p, k):
+        if full_lines(p, k, tilt_max=SCREEN_TILT):
             continue
         s, sq = r[0], r[1]
         info['drops'] += 1
@@ -472,7 +472,7 @@ def kick_retry(s, sq, rng, tmp, k, tries, sigma=1e-4, pextra=(), alm=True):
 
 def _screen_polish(s, prop, kind, desc, rng, k, known_sides, same, smax, pol_above, pextra, tmp, mate, kr=(0, 1e-4, True, False)):
     """Screen, classify, (maybe) full polish, grid check, in the scratch dir `tmp` (removed by the caller)."""
-    from layout import full_lines
+    from layout import SCREEN_TILT, full_lines
     loosen = rng.choice(('1.0', '1.02', '1.05'))
     t0 = time.time()
     r = hop.quench(s, prop, tmp, opt=SCREEN.but(loosen=float(loosen)))
@@ -485,7 +485,7 @@ def _screen_polish(s, prop, kind, desc, rng, k, known_sides, same, smax, pol_abo
     if s1 > smax + 1e-3:                     # clearly above the stepping-stone ceiling: no polish
         return dict(out, status='screen-discard', s_screen=s1, sec=time.time() - t0)
     p1 = os.path.join(tmp, 's1.txt'); mcmin.write_deg(p1, s1, sq1)
-    if full_lines(p1, k):                    # grid-obstructed already after the screen
+    if full_lines(p1, k, tilt_max=SCREEN_TILT):                    # grid-obstructed already after the screen
         return dict(out, status='screen-grid', s_screen=s1, sec=time.time() - t0)
     near = [x for x in known_sides if abs(x - s1) < same]
     if near:
@@ -499,7 +499,7 @@ def _screen_polish(s, prop, kind, desc, rng, k, known_sides, same, smax, pol_abo
     if d2.get('fp'):
         out['fp'] = d2['fp']                 # fq's load-bearing contact fingerprint (10-14: kept, a second identity key)
     p = os.path.join(tmp, 'q.txt'); mcmin.write_deg(p, s2, sq2)
-    lines = bool(full_lines(p, k))
+    lines = bool(full_lines(p, k, tilt_max=SCREEN_TILT))
     tries, sigma, alm, only_new = kr
     if tries > 0 and not lines and s2 < smax and not (only_new and (s2 >= k or any(abs(x - s2) < ID.SAME_SIDE for x in known_sides))):
         # --kick-retry (alm, every result below smax) / --finish (kick + polish only, archive-new sub-k results only)
@@ -913,9 +913,9 @@ if __name__ == '__main__':
             s0, sq0 = mcmin.load_deg(e['path'])
             r = hop.quench(s0, sq0, tmp, opt=POLISH)
             if r and r[0] < e['s'] - 1e-12:
-                from layout import full_lines
+                from layout import SCREEN_TILT, full_lines
                 pr = os.path.join(tmp, 'refine.txt'); mcmin.write_deg(pr, r[0], r[1])
-                if full_lines(pr, k):            # a grid-locked refine (side >= k by its full line) is not a basin
+                if full_lines(pr, k, tilt_max=SCREEN_TILT):            # a grid-locked refine (side >= k by its full line) is not a basin
                     print(f'refine b{e["i"]} {e["s"]:.12f} -> {r[0]:.12f} grid-locked: dropped', flush=True)
                     continue
                 e2, isnew = ar.add(r[0], r[1], e['i'], 'refine', time.time() - t0)

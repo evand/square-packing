@@ -404,10 +404,11 @@ def finish(st, out, limit=None, stages=STAGES, candidate=False, dry=False, fnow=
                 if gridbar and outs:
                     # 10-20: at a grid bar, an output with a full line / chain is grid-locked (side >= the grid
                     # whatever it shows): not progress, and never a tie.  Keep the best line-free output.
+                    from layout import SCREEN_TILT
                     keep = []
                     for s_o, p_o in outs:
                         q = read(p_o)
-                        if q is not None and q.n == n and q.grid_lines() == 0:
+                        if q is not None and q.n == n and q.grid_lines(tilt_max=SCREEN_TILT) == 0:
                             keep.append((s_o, p_o)); break
                     outs = keep
                 rec = dict(stage=name, runs=k, best=outs[0][0] if outs else None)

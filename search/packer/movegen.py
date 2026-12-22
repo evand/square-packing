@@ -17,7 +17,7 @@ overlapping state.  Then slp2 finish -> side, jam, full lines, role counts (L, B
 """
 import argparse, collections, json, math, os, random, tempfile
 from ftmc import load, run_packer
-from layout import full_lines
+from layout import SCREEN_TILT, full_lines
 from gen import pen, wall_viol, write, mis_fill2
 from jobpool import run_jobs
 
@@ -47,7 +47,7 @@ def evaluate(T, n, k, s_cur, tmp, mu0, smax=0.6):
                 _, sq = run_packer(['relax', '--in', c, '--squeeze-pen', '--mu0', repr(mu0), '--out', b])
                 if sq == float('inf'):
                     return dict(status='squeeze failed', s_fill=s), None
-                if full_lines(b, k) > 0:
+                if full_lines(b, k, tilt_max=SCREEN_TILT) > 0:
                     return dict(status='full line after squeeze', s_fill=s, soft=sq), None
                 return dict(status='ok', s_fill=s, soft=sq, extra_axis=len(T) + len(ax) - n), b
         s += 0.04
@@ -74,7 +74,7 @@ def evaluate_keep(T, A, n, k, s0, tmp, mu0, loosen=1.01):
     _, ss = run_packer(['relax', '--in', a, '--squeeze-pen', '--mu0', repr(mu0), '--out', b])
     if ss == float('inf'):
         return dict(status='squeeze failed', added=added), None
-    if full_lines(b, k) > 0:
+    if full_lines(b, k, tilt_max=SCREEN_TILT) > 0:
         return dict(status='full line after squeeze', soft=ss, added=added), None
     return dict(status='ok', soft=ss, added=added), b
 
@@ -284,7 +284,7 @@ def job(args):
     fn = f'{out}_{seed}.txt'
     save(fn, s, sq2)
     c = collections.Counter(role(math.degrees(q[2])) for q in sq2)
-    rec.update(status='ok', s=s, jam=info['jammed'], lines=full_lines(fn, k), path=fn,
+    rec.update(status='ok', s=s, jam=info['jammed'], lines=full_lines(fn, k, tilt_max=SCREEN_TILT), path=fn,
                counts=dict(L=c['L'], B=c['B'], A=c['A'] + c['J'], O=c['O']))
     return rec
 

@@ -70,6 +70,18 @@ def test_staggered_chain_flagged():
     assert flagged(sq, K, K) == 1
 
 
+def test_slightly_turned_chain_flagged():
+    """a full row with one square turned 1.05 deg: forces more than k, missed at the old 1 deg limit"""
+    t = 1.05
+    c, s_ = math.cos(math.radians(t)), math.sin(math.radians(t)); e = (c + s_) / 2
+    sq = [(i + 0.5, e, 0.0) for i in range(K - 1)] + [(K - 1 + e, e, t)]
+    s = K - 1 + 2 * e
+    assert s > K and pen(sq, s) <= 1e-12
+    assert flagged(sq, s, K) == 1
+    assert layout.grid_locked(sq, K, tilt_max=layout.SCREEN_TILT) == 0
+    assert layout.forced_side(sq) <= s + 1e-12
+
+
 def test_tilted_staircase_not_flagged():
     sq, wx, wy = staircase(K, 0.5, 0.9)               # advance c - 0.9 s = 0.99216 per square, rise 0.9086
     s = max(wx, wy)

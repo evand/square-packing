@@ -12,7 +12,7 @@ Output per trial: cut, removed count, count fix, soft side, final side, jam, ful
 import argparse, collections, json, math, os, random, tempfile
 from ftmc import load, run_packer
 from gen import pen, write
-from layout import full_lines
+from layout import SCREEN_TILT, full_lines
 from jobpool import run_jobs
 from movegen import role
 
@@ -64,7 +64,7 @@ def job(args):
     if ss == float('inf'):
         rec['status'] = 'squeeze failed'
         return rec
-    if full_lines(b, k) > 0:
+    if full_lines(b, k, tilt_max=SCREEN_TILT) > 0:
         rec['status'] = 'full line after squeeze'
         return rec
     s2, sq = load_rad(b)
@@ -73,7 +73,7 @@ def job(args):
     fn = f'{out}_{seed}.txt'
     save(fn, sf, sq2)
     c = collections.Counter(role(math.degrees(q[2])) for q in sq2)
-    rec.update(status='ok', s=sf, jam=info['jammed'], lines=full_lines(fn, k), path=fn,
+    rec.update(status='ok', s=sf, jam=info['jammed'], lines=full_lines(fn, k, tilt_max=SCREEN_TILT), path=fn,
                counts=dict(L=c['L'], B=c['B'], A=c['A'] + c['J'], O=c['O']))
     return rec
 

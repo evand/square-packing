@@ -10,7 +10,7 @@ Step:  perturb T  ->  packer-relax T alone (looser box)  ->  exact axis fill (ge
 """
 import argparse, math, os, random, shutil, subprocess, tempfile, time
 from gen import mis_fill2, write, wall_viol
-from layout import full_lines
+from layout import SCREEN_TILT, full_lines
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PACKER = os.path.join(HERE, 'target/release/packer')
@@ -85,7 +85,7 @@ def evaluate(T, n, k, s_cur, tmp, mu0):
             if len(T) + len(ax) >= n:
                 write(c, s, (T + ax)[:n])
                 _, sq = run_packer(['relax', '--in', c, '--squeeze-pen', '--mu0', repr(mu0), '--out', b])
-                if sq == float('inf') or full_lines(b, k) > 0:
+                if sq == float('inf') or full_lines(b, k, tilt_max=SCREEN_TILT) > 0:
                     return float('inf'), None
                 return sq, b
         s += 0.04

@@ -99,10 +99,11 @@ class Packing:
         a = self.sq[:, 2]
         return int(np.sum(np.minimum(a, 90 - a) > thr))
 
-    def grid_lines(self, k=None) -> int:
-        """> 0 if a chain of near-axis squares forces side >= k (layout.grid_locked: the number of such axes)."""
+    def grid_lines(self, k=None, **kw) -> int:
+        """> 0 if a chain of near-axis squares forces side >= k (layout.grid_locked: the number of such axes;
+        tilt_max=layout.SCREEN_TILT where the flag drops a packing mid-search)."""
         from layout import grid_locked
-        return grid_locked(self.sq, self.k if k is None else k)
+        return grid_locked(self.sq, self.k if k is None else k, **kw)
 
     # ---------- identity ----------
     def canon_hash(self, pos=1e-6, ang=1e-4, sd=1e-9) -> str:

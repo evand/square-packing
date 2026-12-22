@@ -222,7 +222,10 @@ def main_sstar():
 # pair and wall penetration (SAT depth) <= p <= LINK_MARGIN the true side is >= forced - p (2 + (m - 1)(1 + max|T|)).
 # Exactly axis-aligned squares: h = 1/2, a = 1, the old rule (a row or a staggered chain of m forces m).  Tilted ones
 # advance less (a parallel staircase at 0.5 deg: 0.991 per square), and with |d| > h_i + h_j nothing is forced.
-TILT_MAX = 1.0       # deg: squares this close to an axis enter the chain search (bounds work; soundness does not need it)
+TILT_MAX = 8.0       # deg: squares this close to an axis enter the chain search (bounds work; soundness does not need it).  12-22: was
+                     # 1.0, which missed grids whose broken row had turned slightly past it
+SCREEN_TILT = 1.0    # deg: the limit where a flag drops or steers a packing mid-search.  A flag says side >= k as it stands, not that
+                     # a further relax cannot get below k (some do)
 LINK_MARGIN = 1e-8   # a link needs |d| <= h_i + h_j - LINK_MARGIN: sound for penetration up to 1e-8 (feasible: 1e-9)
 FORCE_EPS = 1e-7     # full_lines: forced side >= k - FORCE_EPS (a jammed row at penetration 1e-9 is ~3e-8 below k)
 
@@ -295,14 +298,14 @@ def grid_locked(sq, k, eps=FORCE_EPS, **kw):
     return sum(F >= k - eps for F in forced_sides(sq, **kw))
 
 
-def full_lines(path, k, eps=FORCE_EPS):
+def full_lines(path, k, eps=FORCE_EPS, **kw):
     """Number of axes (0, 1 or 2) along which a chain of near-axis squares forces the side to >= k - eps (forced_chain;
     rows and staggered chains are special cases).  > 0 reads "grid-locked at k".  Sound: a packing with penetration
     <= 1e-9 and side < k - eps - 4e-8 (any n <= 1000) is never flagged; an exact row of k jammed at that penetration is."""
     L = [l.split() for l in open(path) if l.strip() and not l.startswith('#')]
     n = int(L[0][0])
     sq = [(float(x), float(y), float(a)) for x, y, a, *_ in L[1:n + 1]]
-    return grid_locked(sq, k, eps)
+    return grid_locked(sq, k, eps, **kw)
 
 
 def s_hyb(g, n, k, tmp, step=0.15, span=0.8):
@@ -321,7 +324,7 @@ def s_hyb(g, n, k, tmp, step=0.15, span=0.8):
                 sq_s = float(r.stdout.split(' s=')[1].split()[0])
             except Exception:
                 return float('inf'), None
-            if full_lines(b, k) > 0:
+            if full_lines(b, k, tilt_max=SCREEN_TILT) > 0:
                 return float('inf'), None
             return sq_s, b
         s += step

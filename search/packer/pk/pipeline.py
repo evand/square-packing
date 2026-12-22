@@ -57,7 +57,8 @@ def evaluate(prop: Packing, policy: Policy, known: Known, best: float, seed: int
     s1 = r1.s; rec['s_screen'] = s1
     if s1 > smax + 1e-3:
         return dict(rec, st='screen-discard', sec=time.time() - t0)
-    if policy.grid_check and r1.p.grid_lines(k):
+    from layout import SCREEN_TILT                 # a mid-search drop: keep the narrow limit (layout.py)
+    if policy.grid_check and r1.p.grid_lines(k, tilt_max=SCREEN_TILT):
         return dict(rec, st='screen-grid', sec=time.time() - t0)
     hit = known.near(s1, policy.same)
     if hit is not None:

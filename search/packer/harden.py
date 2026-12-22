@@ -71,9 +71,10 @@ def job(t):
 
 def _locked(path):
     """True if the output has a full line / chain of axis squares (side >= the grid whatever it shows) or is unreadable"""
+    from layout import SCREEN_TILT
     from pk.packing import read
     q = read(path)
-    return q is None or q.grid_lines() > 0
+    return q is None or q.grid_lines(tilt_max=SCREEN_TILT) > 0
 
 
 def run(a):

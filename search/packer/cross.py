@@ -118,7 +118,7 @@ def recombine(variant, s, parents, rng):
 
 def job(j):
     variant, rpath, others, P, k, smax, seed = j
-    from layout import full_lines
+    from layout import SCREEN_TILT, full_lines
     rng = random.Random(seed)
     t0 = time.time()
     sR, R = mcmin.load_deg(rpath)
@@ -147,7 +147,7 @@ def job(j):
     if s1 > smax + 1e-3:
         return dict(rec, status='discard', sec=time.time() - t0)
     p1 = os.path.join(tmp, 's1.txt'); mcmin.write_deg(p1, s1, sq1)
-    if full_lines(p1, k):
+    if full_lines(p1, k, tilt_max=SCREEN_TILT):
         return dict(rec, status='grid', sec=time.time() - t0)
     hop.EXTRA[:] = ['--loosen', '1.0']
     r2 = hop.quench(s1, sq1, tmp, extra=('--no-alm',))
@@ -155,7 +155,7 @@ def job(j):
         return dict(rec, status='fail', sec=time.time() - t0)
     s2, sq2, _ = r2
     p2 = os.path.join(tmp, 'q.txt'); mcmin.write_deg(p2, s2, sq2)
-    if full_lines(p2, k):
+    if full_lines(p2, k, tilt_max=SCREEN_TILT):
         return dict(rec, status='grid', s=s2, sec=time.time() - t0)
     rec.update(status='ok', s=s2, sec=time.time() - t0)
     if s2 < k:
