@@ -1111,6 +1111,11 @@ def run_source(u):
                 # '_' settings are for parent moves (source builds have no move-log row)
                 **{k: v for r in lg for k, v in (r.get('info') or {}).items()
                    if k.startswith('_') and isinstance(v, (int, float, str, bool))})
+    if not ok:                                                        # 12-20: why a build failed (exception or a
+        err = next((r['error'] for r in lg if r.get('error')), None)  # stage's 'failed'); a failed build's row had no
+        fl = next((r['stage'] + ': ' + str(r['info']['failed']) for r in lg   # reason, so a source failing at every
+                   if r.get('stage') and (r.get('info') or {}).get('failed')), None)   # build went unnoticed
+        info['failed'] = (err or fl or ('count' if p is not None and p.n != n else 'pen' if p is not None else '?'))[:160]
     # 11-29: a stage's declared log_info keys, as a parent move's move-log row keeps them ('info.KEY'; first occurrence
     # in the chain), so a build's own provenance (e.g. what it was assembled from) is in its unit row
     logk = []

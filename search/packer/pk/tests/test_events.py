@@ -197,6 +197,17 @@ events:
                 assert ug == 0.0
         # the per-condition gain column is unchanged: no unit of a condition gained
         assert db.execute("SELECT COUNT(*) FROM unit WHERE cond IN ('rule', 'uniform')").fetchone()[0] == 0
+        # 12-20: a failed build keeps its reason (an exception, or a stage's 'failed')
+        u = dict(id=2, campaign='tsw', cond=E.SOURCE, pid=None, n=8, n0=8, move='src', seed=1, kind='build', cfg=cfg,
+                 version='v', variant=0)
+        def boom(chain, ctx, seed):
+            raise KeyError('donor gone')
+        S.run_chain = boom
+        res = E.run_source(u)
+        assert res['apps'][0]['s'] is None and "KeyError('donor gone')" in res['info']['failed'], res
+        S.run_chain = lambda chain, ctx, seed: (S.State(Packing(3.0, sq.copy())), [dict(stage='gen.testsrc', info={'failed': 'pen'})])
+        res = E.run_source(u)
+        assert res['apps'][0]['s'] is None and res['info']['failed'] == 'gen.testsrc: pen', res
     finally:
         E.DB, S.run_chain, ST.Store, F.fill, E.kgrid = old
     print('source win ok')
