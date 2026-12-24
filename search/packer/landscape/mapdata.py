@@ -4,10 +4,13 @@ weak / unresolved left out until re-certified), junction-aware role counts, all-
 
   python3 landscape/mapdata.py [--out runs/landscape110/map]      (run from packer/; ~15 s)
   python3 landscape/mapdata.py --out runs/landscape110/v3/map --extra runs/landscape110/v3/extra.json   (census v3, 12-19)
+  python3 landscape/mapdata.py --out runs/landscape110/v4/map --extra runs/landscape110/v4/extra.json --root 10.99678339663   (v4, 12-23)
 
 --extra: further minima that are not exactsolve-certified (numerically verified: a deterministic polish returns them
 unchanged), JSON list of {S, sq (x, y, theta deg), s_coords, store_id[, cls]}; written with the entry's cls
 ('certified' when exactsolve has certified it since, see README "v3, deduplicated"), default 'numerical'.
+--root: side prefix of the minimum whose stored orientation the display orientations start from (default: the smallest
+side).  The tours are drawn in the orientation of the minimum they start at, so a rebuilt census keeps that root.
 
 Writes minima.json (key, S, family, display orientation g = (transpose, flip y, flip x) applied to the stored
 packing, packing in 1e-4 / 1e-2 deg ints) and fpD.npy (n x n, pk.fingerprint distance)."""
@@ -95,6 +98,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default=os.path.join(os.path.dirname(HERE), 'runs/landscape110/map'))
     ap.add_argument('--extra', help='JSON list of further (numerically verified) minima, see the docstring')
+    ap.add_argument('--root', help='side prefix of the display-orientation root (default: the smallest side)')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     M = load()
@@ -108,7 +112,9 @@ def main():
         D[i] = np.abs(SY[None, i] - I[:, None]).sum(-1).min(-1) / 110
     D = np.minimum(D, D.T); np.fill_diagonal(D, 0)
     np.save(f'{a.out}/fpD.npy', D)
-    G = orient_tree(M, D, int(np.argmin([float(m['S']) for m in M])))
+    roots = [i for i, m in enumerate(M) if m['S'].startswith(a.root)] if a.root else [int(np.argmin([float(m['S']) for m in M]))]
+    assert len(roots) == 1, (a.root, len(roots))
+    G = orient_tree(M, D, roots[0])
     for m, e in zip(M, G):
         m['sq'] = sym(m['sq'], m['s'], *e); m['g'] = e
     json.dump([dict(key=m['key'], S=m['S'][:16], pid=m['pid'], cls=m['cls'], fam=family(m['sq']), g=m['g'],

@@ -18,8 +18,10 @@ v3 (12-19):  python3 landscape/export.py --map runs/landscape110/v3/map --tour3
   --index-map: census rebuilt after the tour (v3 deduplicated, 12-20): where each tour3 stop's minimum sits now.
   --tour3: tour v2 plus the detour of tour3.py (runs/landscape110/tour3/{reps,detour}.json) inserted where the v2 tour
   reaches the detour's bridge stop; stops are tour3's reps (v2 reps first, same indices);
+  --forces-of SIDE_PREFIX EXACT_BASE: a contact-force figure for a census minimum that is no tour stop (EXACT_BASE: the
+  exactsolve output without its extension, solved from the stored packing), drawn in the census display orientation.
   examples: the packings of EXAMPLES (census minima by side prefix, or store ids above 11), drawn in the box symmetry
-  closest to the record by fingerprint."""
+  closest to the best mirrored V by fingerprint."""
 import argparse, glob, json, math, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); PK = os.path.dirname(HERE)
 sys.path.insert(0, HERE); sys.path.insert(0, PK)
@@ -61,7 +63,7 @@ def tsym_ang(th, g):
 
 # name -> census side prefix (a minimum on the page) or store id (packings above 11, not in the census)
 EXAMPLES = dict(
-    record='10.99678339663', turned='10.99797351446',              # the best of each structure
+    record='10.99456612750', mirrored='10.99678339663',            # the best of each structure (turned V, mirrored V)
     twin_a='10.99797351446', twin_b=(4040628, 'twin_a'),                        # one side, two packings (a loose pocket)
     eq_a='10.99917623518', eq_b=(4086660, 'eq_a'),                  # one side, two pocket fillings (one minimum since 12-20)
     step='10.9991933618', spur='10.99921703144',                   # stepped arm; 51 tilted
@@ -73,7 +75,7 @@ def examples(M, census):
     from pk import fingerprint as fp
     from mapdata import sym, SYMS
     st = Store(); out = {}
-    rec = census[int(np.argmin([float(r['S']) for r in census]))]
+    rec = census[next(i for i, m in enumerate(M) if m['S'].startswith(EXAMPLES['mirrored']))]   # orientation of the page
     dq = lambda r: np.array(r['sq'], float).reshape(-1, 3) / [1e4, 1e4, 100]
     R0 = fp.image(float(rec['S']), dq(rec))
     for name, v in EXAMPLES.items():
@@ -99,6 +101,7 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--out', default=SITE); ap.add_argument('--no-forces', action='store_true')
     ap.add_argument('--map', default=f'{RUN}/map'); ap.add_argument('--tour3', action='store_true')
     ap.add_argument('--loop-at', type=int, default=3, help='--tour3 without a bridge: mirrored-V legs (from the record) before the loop')
+    ap.add_argument('--forces-of', nargs=2, action='append', default=[], metavar=('SIDE_PREFIX', 'EXACT_BASE'))
     ap.add_argument('--index-map', help='JSON {v3 census index: index in --map}: tour3 stops (v3_index) in a rebuilt census')
     a = ap.parse_args()
     MAP = a.map if os.path.isabs(a.map) else os.path.join(PK, a.map)
@@ -161,6 +164,12 @@ def main():
             sq = [(*tsym_pt(x, y, g, s), tsym_ang(t, g)) for x, y, t in f['sq']]
             cts = [[c[0], c[1], c[2], *[round(v * 1e4) for v in tsym_pt(c[3], c[4], g, s)], round(c[5], 5)] for c in f['contacts']]
             forces_out.append(dict(S=r['S'], stop=idx, sq=enc_rad(sq), free=f['free'], flat=f['flat'], contacts=cts))
+        for pre, base in a.forces_of:
+            i = next(i for i, m in enumerate(M) if m['S'].startswith(pre)); g = M[i]['g']
+            f = forces.forces((base if os.path.isabs(base) else os.path.join(PK, base)) + '.txt'); s = f['S']
+            sq = [(*tsym_pt(x, y, g, s), tsym_ang(t, g)) for x, y, t in f['sq']]
+            cts = [[c[0], c[1], c[2], *[round(v * 1e4) for v in tsym_pt(c[3], c[4], g, s)], round(c[5], 5)] for c in f['contacts']]
+            forces_out.append(dict(S=M[i]['S'], stop=None, sq=enc_rad(sq), free=f['free'], flat=f['flat'], contacts=cts))
         forces_out.sort(key=lambda d: float(d['S']))
     # ---- settle (unchanged runs)
     settle = []

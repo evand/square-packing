@@ -46,3 +46,16 @@ minima through `search/exact/pipeline.py` (descent, solve again); a minimum is i
 and counts are on the page ("Census", "Distinct").  The tour (v2 + v3 detour) is unchanged: `index_map.json` maps each
 v3 census index to the minimum it is now (two detour stops are one minimum; one stop is a non-minimum point that
 descends to a nearby one); `export.py` keeps the first stop's coordinates for a shared minimum.
+
+## v4 (2026-12-23, 1,421 minima: 1,411 certified + 10 numerically verified)
+
+    python3 landscape/mapdata.py --out runs/landscape110/v4/map --extra runs/landscape110/v4/extra.json --root 10.99678339663
+    ./landscape/mapenv.sh python3 landscape/layout.py runs/landscape110/v4/map         # seeds 0-4 (fill rule)
+    python3 landscape/export.py --map runs/landscape110/v4/map --tour3 --index-map runs/landscape110/v4/index_map.json \
+        --forces-of 10.99456612750 runs/landscape110/v4/exact/x000
+
+Adds Joost de Winter's record packing (jlevy/squares #1372, 10.9945661275) and every other packing below 11 in the store
+that the census had not settled, through the same steps and the same identity rule as 2026-12-20; `v4/extra.json` is
+v3d's list plus the new minima.  `--root` keeps the display orientation (and so the unchanged tours) tied to the best
+mirrored V, no longer the smallest side; `--forces-of` adds the record's contact-force figure (it is no tour stop).
+The tours are those of v2 / v3 and do not visit the record.
